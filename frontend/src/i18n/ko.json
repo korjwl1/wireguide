@@ -256,15 +256,18 @@
     "dns_domains": "도메인별 DNS",
     "dns_domain_registered": "등록됨",
     "dns_domain_missing": "등록되지 않음",
+    "dns_domain_mismatch": "다른 리졸버",
     "dns_try_label": "이름 시험",
     "dns_try_placeholder": "nas.corp.example",
     "dns_try_run": "조회",
     "dns_try_running": "조회 중...",
-    "dns_try_via": "{resolver} 경유",
-    "dns_try_via_domain": "{resolver} 경유 (~{domain})",
-    "dns_try_nxdomain": "해당 이름 없음 (NXDOMAIN)",
-    "dns_try_timeout": "3초 내 응답 없음",
-    "dns_try_invalid_name": "잘못된 호스트 이름"
+    "dns_try_via": "{resolver}(으)로 라우팅",
+    "dns_try_via_domain": "{resolver}(으)로 라우팅 (~{domain})",
+    "dns_try_via_domain_only": "~{domain}(으)로 라우팅 (DNS 서버 없음)",
+    "dns_try_not_found": "주소를 찾을 수 없음",
+    "dns_try_timeout": "{seconds}초 내 응답 없음",
+    "dns_try_invalid_name": "잘못된 호스트 이름",
+    "dns_try_failed": "조회 실패"
   },
   "stats": {
     "speed_graph": "속도 그래프",

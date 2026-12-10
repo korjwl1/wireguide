@@ -71,6 +71,10 @@ type TunnelService struct {
 	historyClosed    bool
 	closedPeaks      map[string]map[string]counterPeak
 	closedWatermarks map[string]counterWatermark
+
+	// lifetime is the Wails application context from ServiceStartup; it is
+	// cancelled at shutdown. Nil before startup and outside the GUI.
+	lifetime atomic.Pointer[context.Context]
 }
 
 // lastKnownTunnelStats is the value type for TunnelService.lastKnownStats.
@@ -209,6 +213,22 @@ func NewTunnelService(ts *storage.TunnelStore, ss *storage.SettingsStore, hs *st
 		clients:       clients,
 		userActions:   NewUserActions(),
 	}
+}
+
+// ServiceStartup records the application context, which Wails cancels at
+// shutdown, so diagnostics started from the UI stop with the app.
+func (s *TunnelService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	s.lifetime.Store(&ctx)
+	return nil
+}
+
+// lifetimeContext returns the application context, or context.Background()
+// before ServiceStartup and outside the GUI.
+func (s *TunnelService) lifetimeContext() context.Context {
+	if ctx := s.lifetime.Load(); ctx != nil {
+		return *ctx
+	}
+	return context.Background()
 }
 
 // UserActions exposes the record of user-initiated connects/disconnects

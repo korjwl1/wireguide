@@ -3,7 +3,7 @@
   import { TunnelService } from '../../bindings/github.com/korjwl1/wireguide/internal/app';
   import { tunnels } from '../stores/tunnels.js';
   import { errText } from './errors.js';
-  import { tryVia, tryFailure, diagNoteKey, domainLabel, domainState, resolveHint } from './dns-mode.js';
+  import { tryVia, tryFailure, trySummary, diagNoteKey, domainLabel, domainState, domainBadgeKey, resolveHint } from './dns-mode.js';
 
   let result = null;
   let loading = false;
@@ -26,8 +26,8 @@
     loading = false;
   }
 
-  // "Try a name": resolves through the system resolver path (getaddrinfo),
-  // the one apps use, so split-DNS supplemental resolvers are honoured.
+  // "Try a name": resolves with the backend's default resolver (getaddrinfo
+  // on macOS), which honours split-DNS supplemental resolvers.
   let tryName = '';
   let trying = false;
   let tryResult = null;
@@ -85,7 +85,7 @@
       {#if splitFailed}
         <div class="error-msg">
           {#if result.error}<div>{result.error}</div>{/if}
-          {#if (result.missing_match_domains || []).length > 0}
+          {#if (result.missing_match_domains || []).length > 0 && !(result.domains || []).length}
             <ul class="missing">
               {#each result.missing_match_domains as d}<li>{d}</li>{/each}
             </ul>
@@ -98,10 +98,10 @@
           <div class="section-label">{$t('tools.dns_domains')}</div>
           <div class="server-list">
             {#each result.domains as d}
-              <div class="server" class:vpn={domainState(d) === 'ok'} class:leak={domainState(d) !== 'ok'}>
+              <div class="server" class:vpn={domainState(d) === 'ok'} class:mismatch={domainState(d) === 'mismatch'} class:leak={domainState(d) === 'missing'}>
                 <span class="server-ip">{domainLabel(d)}</span>
                 <span class="server-host">{d.resolver ? '→ ' + d.resolver : ''}</span>
-                <span class="server-badge">{d.registered ? $t('tools.dns_domain_registered') : $t('tools.dns_domain_missing')}</span>
+                <span class="server-badge">{$t(domainBadgeKey(d))}</span>
               </div>
             {/each}
           </div>
@@ -136,11 +136,11 @@
         <div class="error-msg">{tryError}</div>
       {:else if tryResult}
         {#if tryResult.error}
-          <div class="error-msg">{tryResult.name}: {tryFailure($t, tryResult)} {tryVia($t, tryResult)}</div>
+          <div class="error-msg">{tryResult.name}: {[tryFailure($t, tryResult), tryVia($t, tryResult)].filter(Boolean).join(' · ')}</div>
         {:else}
           <div class="server vpn try-result">
-            <span class="server-ip">{(tryResult.addrs || []).join(', ')}</span>
-            <span class="server-host">{tryVia($t, tryResult)} · {Math.round(tryResult.duration_ms)} ms</span>
+            <span class="server-ip">{tryResult.name}</span>
+            <span class="server-host">{trySummary($t, tryResult)}</span>
           </div>
         {/if}
       {/if}
@@ -259,6 +259,7 @@
   }
   .vpn .server-badge { background: var(--green); color: var(--text-inverse); }
   .leak .server-badge { background: var(--red); color: var(--text-inverse); }
+  .mismatch .server-badge { background: var(--orange, var(--red)); color: var(--text-inverse); }
   .try-row { display: flex; gap: var(--space-2); }
   .try-input {
     flex: 1;

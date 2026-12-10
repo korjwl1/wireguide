@@ -1,8 +1,6 @@
 package app
 
 import (
-	"context"
-
 	"github.com/korjwl1/wireguide/internal/diag"
 	"github.com/korjwl1/wireguide/internal/ipc"
 )
@@ -33,8 +31,9 @@ type ResolveResult struct {
 	Addrs       []string `json:"addrs,omitempty"`
 	Resolver    string   `json:"resolver,omitempty"`
 	MatchDomain string   `json:"match_domain,omitempty"`
-	NXDomain    bool     `json:"nxdomain,omitempty"`
+	NotFound    bool     `json:"not_found,omitempty"`
 	TimedOut    bool     `json:"timed_out,omitempty"`
+	TimeoutMs   int64    `json:"timeout_ms"`
 	DurationMs  float64  `json:"duration_ms"`
 	Error       string   `json:"error,omitempty"`
 	ErrorCode   string   `json:"error_code,omitempty"`
@@ -116,13 +115,17 @@ func (s *TunnelService) GetRoutingTable() ([]RouteEntry, error) {
 	return out, nil
 }
 
-// ResolveHost resolves name through the system resolver path (getaddrinfo),
-// the same one browsers use, and reports which resolver answered. Unlike
-// dig/nslookup it honours split-DNS supplemental resolvers. Bounded by 3 s.
+// ResolveHost resolves name with Go's default resolver (libSystem's
+// getaddrinfo on macOS), which, unlike dig/nslookup, honours split-DNS
+// supplemental resolvers, and reports which resolver the system routes the
+// name to (from the resolver configuration, not from the answer). The whole
+// call is bounded by diag.ProbeTimeout and cancelled when the service shuts
+// down.
 func (s *TunnelService) ResolveHost(name string) *ResolveResult {
-	r := diag.Resolve(context.Background(), name)
+	r := diag.Resolve(s.lifetimeContext(), name)
 	return &ResolveResult{
 		Name: r.Name, Addrs: r.Addrs, Resolver: r.Resolver, MatchDomain: r.MatchDomain,
-		NXDomain: r.NXDomain, TimedOut: r.TimedOut, DurationMs: r.DurationMs, Error: r.Error, ErrorCode: r.ErrorCode,
+		NotFound: r.NotFound, TimedOut: r.TimedOut, TimeoutMs: r.TimeoutMs, DurationMs: r.DurationMs,
+		Error: r.Error, ErrorCode: r.ErrorCode,
 	}
 }

@@ -283,9 +283,9 @@ func readWindowsResolvers() ([]string, error) {
 func readDarwinResolvers() ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "scutil", "--dns").Output()
+	blocks, err := readScutilDNS(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("scutil --dns: %w", err)
+		return nil, err
 	}
-	return darwinDefaultResolvers(parseScutilDNS(string(out))), nil
+	return darwinDefaultResolvers(blocks), nil
 }

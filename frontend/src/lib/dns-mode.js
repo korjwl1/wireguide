@@ -30,20 +30,42 @@ export function dnsChip(tr, mode, domains = []) {
   };
 }
 
-// tryVia: "via 10.66.66.1 (~corp.example)" for a ResolveHost result.
+// tryVia: "routed to 10.66.66.1 (~corp.example)" for a ResolveHost result.
+// The resolver is where the system routes the name, not necessarily the one
+// that answered; a matched domain without a nameserver (mDNS "local") is
+// shown on its own.
 export function tryVia(tr, r) {
-  if (!r?.resolver) return '';
+  if (!r?.resolver) {
+    return r?.match_domain ? tr('tools.dns_try_via_domain_only', { domain: r.match_domain }) : '';
+  }
   return r.match_domain
     ? tr('tools.dns_try_via_domain', { resolver: r.resolver, domain: r.match_domain })
     : tr('tools.dns_try_via', { resolver: r.resolver });
 }
 
-// tryFailure: localised reason a ResolveHost lookup failed.
+// tryFailure: localised reason a ResolveHost lookup failed. Never returns the
+// backend's English error text.
 export function tryFailure(tr, r) {
-  if (r.nxdomain) return tr('tools.dns_try_nxdomain');
-  if (r.timed_out) return tr('tools.dns_try_timeout');
-  if (r.error_code === 'invalid_name') return tr('tools.dns_try_invalid_name');
-  return r.error;
+  switch (r.error_code) {
+    case 'invalid_name': return tr('tools.dns_try_invalid_name');
+    case 'not_found': return tr('tools.dns_try_not_found');
+    case 'timeout': return tr('tools.dns_try_timeout', { seconds: tryTimeoutSeconds(r) });
+    default:
+      if (r.not_found) return tr('tools.dns_try_not_found');
+      if (r.timed_out) return tr('tools.dns_try_timeout', { seconds: tryTimeoutSeconds(r) });
+      return tr('tools.dns_try_failed');
+  }
+}
+
+function tryTimeoutSeconds(r) {
+  return r.timeout_ms > 0 ? String(Math.round(r.timeout_ms / 100) / 10) : '?';
+}
+
+// trySummary: the success row's detail: addresses, route and duration.
+export function trySummary(tr, r) {
+  return [(r.addrs || []).join(', '), tryVia(tr, r), `${Math.round(r.duration_ms || 0)} ms`]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 // diagNoteKey picks the terminal caveat: dig/nslookup bypass supplemental
@@ -65,6 +87,15 @@ export function domainLabel(d) {
 export function domainState(d) {
   if (d.registered) return 'ok';
   return d.resolver ? 'mismatch' : 'missing';
+}
+
+// domainBadgeKey: i18n key of a domain row's badge, one per domainState.
+export function domainBadgeKey(d) {
+  return {
+    ok: 'tools.dns_domain_registered',
+    mismatch: 'tools.dns_domain_mismatch',
+    missing: 'tools.dns_domain_missing',
+  }[domainState(d)];
 }
 
 // resolveHint: placeholder example built from the first ~domain, if any.

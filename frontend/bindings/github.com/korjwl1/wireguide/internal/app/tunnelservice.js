@@ -546,9 +546,12 @@ export function RenameTunnel(oldName, newName) {
 }
 
 /**
- * ResolveHost resolves name through the system resolver path (getaddrinfo),
- * the same one browsers use, and reports which resolver answered. Unlike
- * dig/nslookup it honours split-DNS supplemental resolvers. Bounded by 3 s.
+ * ResolveHost resolves name with Go's default resolver (libSystem's
+ * getaddrinfo on macOS), which, unlike dig/nslookup, honours split-DNS
+ * supplemental resolvers, and reports which resolver the system routes the
+ * name to (from the resolver configuration, not from the answer). The whole
+ * call is bounded by diag.ProbeTimeout and cancelled when the service shuts
+ * down.
  * @param {string} name
  * @returns {$CancellablePromise<$models.ResolveResult | null>}
  */

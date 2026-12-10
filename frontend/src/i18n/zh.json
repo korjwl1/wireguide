@@ -256,15 +256,18 @@
     "dns_domains": "拆分 DNS 域",
     "dns_domain_registered": "已注册",
     "dns_domain_missing": "未注册",
+    "dns_domain_mismatch": "其他解析器",
     "dns_try_label": "试解析名称",
     "dns_try_placeholder": "nas.corp.example",
     "dns_try_run": "解析",
     "dns_try_running": "解析中...",
-    "dns_try_via": "经由 {resolver}",
-    "dns_try_via_domain": "经由 {resolver}（~{domain}）",
-    "dns_try_nxdomain": "没有此名称（NXDOMAIN）",
-    "dns_try_timeout": "3 秒内无应答",
-    "dns_try_invalid_name": "主机名无效"
+    "dns_try_via": "路由到 {resolver}",
+    "dns_try_via_domain": "路由到 {resolver}（~{domain}）",
+    "dns_try_via_domain_only": "路由到 ~{domain}（无 DNS 服务器）",
+    "dns_try_not_found": "未找到地址",
+    "dns_try_timeout": "{seconds} 秒内无应答",
+    "dns_try_invalid_name": "主机名无效",
+    "dns_try_failed": "查询失败"
   },
   "stats": {
     "speed_graph": "速度图表",
