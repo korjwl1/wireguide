@@ -34,6 +34,10 @@ type Engine struct {
 	ifaceName    string
 	closeOnce    sync.Once
 
+	// logLimiter rate-limits this engine's wireguard-go Errorf lines
+	// (see wgLogLimiter). Nil on the kernel backend.
+	logLimiter *wgLogLimiter
+
 	// bind is the wireguard-go conn.Bind we passed to device.NewDevice.
 	// Held so the socket-pinning path (Windows: IP_UNICAST_IF; see
 	// internal/tunnel/socketbind_windows.go) can downcast it to
@@ -190,7 +194,8 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 	// Use a verbose logger routed to slog so handshake failures / peer
 	// rejections / MTU issues aren't invisible. Previously this was
 	// LogLevelSilent which made debugging impossible.
-	logger := newWireguardSlogLogger(ifaceName)
+	logLimiter := newWGLogLimiter()
+	logger := newWireguardSlogLogger(ifaceName, logLimiter)
 	bind, err := newPlatformBind(ifaceName)
 	if err != nil {
 		tunDev.Close()
@@ -203,6 +208,7 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 		wgDevice:            wgDev,
 		bind:                bind,
 		ifaceName:           ifaceName,
+		logLimiter:          logLimiter,
 		resolvedEndpointIPs: resolvedEndpointIPs,
 		resolvedEndpoints:   resolvedEndpoints,
 	}
@@ -363,6 +369,10 @@ func (e *Engine) Close() {
 		if e.wgDevice != nil {
 			e.wgDevice.Close()
 		}
+		// After wgDevice.Close, which can itself log through Errorf.
+		if e.logLimiter != nil {
+			e.logLimiter.close()
+		}
 	})
 }
 
@@ -511,14 +521,32 @@ func keyToHex(b64Key string) (string, error) {
 // explicitly turn the helper to DEBUG in Settings to diagnose a connect
 // problem. Errorf stays at Warn because that surfaces peer rejections,
 // bad packet formats, and rekey failures that the user always needs to see.
-func newWireguardSlogLogger(ifaceName string) *device.Logger {
+//
+// Errorf lines pass through lim (see wgLogLimiter); every Warn record
+// carries component=wireguard-go and iface=<ifaceName>, plus
+// suppressed_repeats=N when N earlier occurrences were held back.
+func newWireguardSlogLogger(ifaceName string, lim *wgLogLimiter) *device.Logger {
 	prefix := "[wg:" + ifaceName + "] "
+	warn := func(msg string, suppressed int) {
+		attrs := []any{"component", "wireguard-go", "iface", ifaceName}
+		if suppressed > 0 {
+			attrs = append(attrs, "suppressed_repeats", suppressed)
+		}
+		slog.Warn(prefix+msg, attrs...)
+	}
+	lim.report = func(format string, args []any, suppressed int) {
+		warn(fmt.Sprintf(format, args...), suppressed)
+	}
 	return &device.Logger{
 		Verbosef: func(format string, args ...any) {
 			slog.Debug(prefix + fmt.Sprintf(format, args...))
 		},
 		Errorf: func(format string, args ...any) {
-			slog.Warn(prefix + fmt.Sprintf(format, args...))
+			ok, n := lim.allow(wgLogKey(format, args), format, args)
+			if !ok {
+				return
+			}
+			warn(fmt.Sprintf(format, args...), n)
 		},
 	}
 }
