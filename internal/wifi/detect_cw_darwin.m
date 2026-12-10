@@ -35,9 +35,9 @@ static void wgPublishLocationStatus(int raw) {
     });
 }
 
-// WGLocationDelegate receives gLocManager's authorization changes, which
-// CoreLocation delivers on the main thread for both the per-app setting
-// and the system-wide Location Services switch.
+// WGLocationDelegate receives gLocManager's authorization changes on the
+// main thread. CoreLocation documents this callback for changes to the
+// app's own setting and to the system-wide Location Services switch.
 @interface WGLocationDelegate : NSObject <CLLocationManagerDelegate>
 @end
 @implementation WGLocationDelegate

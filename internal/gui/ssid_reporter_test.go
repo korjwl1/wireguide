@@ -133,3 +133,43 @@ func TestLocationGrantResendStopsDuringRetryWait(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	stop() // fails if it is stuck in the hour-long wait
 }
+
+// A grant that delivers the name must not hide a later disconnect: the
+// event loop compares against what the helper was last sent, not against
+// its own last event.
+func TestLeavingWiFiAfterLocationGrantIsReported(t *testing.T) {
+	rec := newSSIDRecorder()
+	st := newSSIDReportState(rec.report)
+	st.report("") // launch: name unreadable
+	if got := rec.wait(t); got != "" {
+		t.Fatalf("startup report: got %q", got)
+	}
+
+	grants := make(chan struct{}, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go resendSSIDOnLocationGrant(done, grants, func() string { return "HomeWiFi" }, st.report, []time.Duration{0})
+	grants <- struct{}{}
+	if got := rec.wait(t); got != "HomeWiFi" {
+		t.Fatalf("grant resend: got %q", got)
+	}
+
+	events := make(chan string, 2)
+	exited := make(chan bool, 1)
+	go func() { exited <- forwardSSIDEvents(done, events, st) }()
+	events <- "" // user leaves Wi-Fi
+	if got := rec.wait(t); got != "" {
+		t.Fatalf("disconnect after grant: got %q, want empty name reported", got)
+	}
+	events <- "" // a repeat is still deduplicated
+	rec.none(t, 50*time.Millisecond)
+	close(events)
+	select {
+	case closedByDone := <-exited:
+		if closedByDone {
+			t.Fatal("forwardSSIDEvents should report a closed channel")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("forwardSSIDEvents did not return after its channel closed")
+	}
+}

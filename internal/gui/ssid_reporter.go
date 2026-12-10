@@ -30,20 +30,21 @@ func startSSIDReporter(clients *ipc.ClientHolder, done <-chan struct{}, wg *sync
 		if runtime.GOOS != "darwin" {
 			return
 		}
+		st := newSSIDReportState(func(ssid string) { reportSSID(clients, ssid) })
+
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			resendSSIDOnLocationGrant(done, wifi.LocationAuthorizationGranted(), wifi.CurrentSSID,
 				func(ssid string) {
-					reportSSID(clients, ssid)
+					st.report(ssid)
 					slog.Info("re-sent SSID after Location Services was allowed")
 				}, locationGrantRetryDelays)
 		}()
 
-		last := wifi.CurrentSSID()
 		// Send the initial SSID immediately so the helper starts with the right state.
-		reportSSID(clients, last)
-		if last == "" {
+		st.report(wifi.CurrentSSID())
+		if !st.changed("") {
 			// At GUI launch CoreWLAN sometimes reads "" (Location Services
 			// warm-up, or we raced a helper upgrade). The event loop below
 			// only fires on CHANGE, so an already-associated machine would
@@ -60,7 +61,7 @@ func startSSIDReporter(clients *ipc.ClientHolder, done <-chan struct{}, wg *sync
 					case <-time.After(d):
 					}
 					if s := wifi.CurrentSSID(); s != "" {
-						reportSSID(clients, s)
+						st.reportIfChanged(s)
 						return
 					}
 				}
@@ -70,33 +71,80 @@ func startSSIDReporter(clients *ipc.ClientHolder, done <-chan struct{}, wg *sync
 		if ch, err := wifi.StartCoreWLANSSIDMonitor(); err == nil {
 			slog.Info("SSID reporter started (event-driven via CoreWLAN)")
 			defer wifi.StopCoreWLANSSIDMonitor()
-			for {
-				select {
-				case <-done:
-					return
-				case ssid, ok := <-ch:
-					if !ok {
-						// Channel unexpectedly closed — degrade to polling.
-						slog.Warn("SSID event channel closed; falling back to poll")
-						pollSSID(clients, done, last)
-						return
-					}
-					if ssid == last {
-						continue
-					}
-					last = ssid
-					reportSSID(clients, ssid)
-				}
+			if !forwardSSIDEvents(done, ch, st) {
+				return
 			}
+			// Channel unexpectedly closed — degrade to polling.
+			slog.Warn("SSID event channel closed; falling back to poll")
+			pollSSID(st, done)
+			return
 		}
 		slog.Info("SSID reporter started (polling)")
-		pollSSID(clients, done, last)
+		pollSSID(st, done)
 	}()
 }
 
-// locationGrantRetryDelays: when to read the Wi-Fi name after a grant. The
-// first read is immediate; CoreWLAN can still return "" for a moment after
-// the grant, so it is read again at the later offsets until non-empty.
+// ssidReportState is the Wi-Fi name last sent to the helper. Every reporter
+// path (startup and its retries, CoreWLAN events, polling, the Location
+// Services grant) sends through it, so "changed" always compares against
+// what the helper was last told. mu is held across the send so reports
+// reach the helper in the order they were recorded; the send is a bounded
+// IPC call.
+type ssidReportState struct {
+	mu   sync.Mutex
+	last string
+	send func(string)
+}
+
+func newSSIDReportState(send func(string)) *ssidReportState {
+	return &ssidReportState{send: send}
+}
+
+// changed reports whether ssid differs from the last name sent.
+func (r *ssidReportState) changed(ssid string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return ssid != r.last
+}
+
+// report sends ssid unconditionally and records it.
+func (r *ssidReportState) report(ssid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.last = ssid
+	r.send(ssid)
+}
+
+// reportIfChanged sends ssid only when it differs from the last name sent.
+func (r *ssidReportState) reportIfChanged(ssid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ssid == r.last {
+		return
+	}
+	r.last = ssid
+	r.send(ssid)
+}
+
+// forwardSSIDEvents reports each CoreWLAN SSID event that differs from the
+// last name sent. Returns true when done is closed, false when ch closes.
+func forwardSSIDEvents(done <-chan struct{}, ch <-chan string, st *ssidReportState) bool {
+	for {
+		select {
+		case <-done:
+			return true
+		case ssid, ok := <-ch:
+			if !ok {
+				return false
+			}
+			st.reportIfChanged(ssid)
+		}
+	}
+}
+
+// locationGrantRetryDelays: when to read the Wi-Fi name after a grant, as
+// offsets from the grant. CoreWLAN can still return "" for a moment after
+// it, so the name is read again at the later offsets until non-empty.
 var locationGrantRetryDelays = []time.Duration{0, 2 * time.Second, 5 * time.Second, 15 * time.Second}
 
 // resendSSIDOnLocationGrant sends the Wi-Fi name to the helper each time
@@ -131,7 +179,7 @@ func resendSSIDOnLocationGrant(done <-chan struct{}, grants <-chan struct{}, rea
 	}
 }
 
-func pollSSID(clients *ipc.ClientHolder, done <-chan struct{}, last string) {
+func pollSSID(st *ssidReportState, done <-chan struct{}) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -140,12 +188,7 @@ func pollSSID(clients *ipc.ClientHolder, done <-chan struct{}, last string) {
 			return
 		case <-ticker.C:
 		}
-		current := wifi.CurrentSSID()
-		if current == last {
-			continue
-		}
-		last = current
-		reportSSID(clients, current)
+		st.reportIfChanged(wifi.CurrentSSID())
 	}
 }
 
