@@ -5,6 +5,7 @@ import (
 	"net"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -150,7 +151,7 @@ func Lint(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic
 		}
 	}
 
-	// Warning: another saved tunnel uses the same interface Address.
+	// Info: another saved tunnel uses the same interface Address.
 	out = append(out, DuplicateAddressDiagnostics(cfg, others)...)
 
 	// Info: MTU above the recommended maximum.
@@ -196,9 +197,16 @@ func Lint(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic
 	return out
 }
 
-// DuplicateAddressDiagnostics returns one address_shared warning per entry of
-// others whose interface Address shares an IP with cfg (prefix length
-// ignored), sorted by tunnel name. others must not contain cfg itself.
+// addressSharedNames is the most tunnel names one address_shared diagnostic
+// lists; the rest are reported as a count.
+const addressSharedNames = 2
+
+// DuplicateAddressDiagnostics returns one info diagnostic per IP in cfg's
+// interface Address that another entry of others also uses (prefix length
+// ignored). Each names at most addressSharedNames of those tunnels, sorted by
+// name: code address_shared when that is all of them, otherwise
+// address_shared_more with the remaining count in Args["more"]. others must
+// not contain cfg itself.
 func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic {
 	if len(others) == 0 || len(cfg.Interface.Address) == 0 {
 		return nil
@@ -208,20 +216,49 @@ func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGu
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	var out []Diagnostic
+	users := make(map[string][]string) // IP -> sorted names of others using it
 	for _, name := range names {
-		shared := SharedAddresses(cfg.Interface.Address, others[name].Interface.Address)
-		if len(shared) == 0 {
+		other := others[name]
+		if other == nil {
 			continue
 		}
-		addr := strings.Join(shared, ", ")
-		out = append(out, Diagnostic{
+		seen := make(map[string]bool, len(other.Interface.Address))
+		for _, a := range other.Interface.Address {
+			if ip := addrIP(a); ip != "" && !seen[ip] {
+				seen[ip] = true
+				users[ip] = append(users[ip], name)
+			}
+		}
+	}
+	var out []Diagnostic
+	done := make(map[string]bool, len(cfg.Interface.Address))
+	for _, a := range cfg.Interface.Address {
+		ip := addrIP(a)
+		if ip == "" || done[ip] || len(users[ip]) == 0 {
+			continue
+		}
+		done[ip] = true
+		addr := strings.TrimSpace(a)
+		shown := users[ip]
+		more := 0
+		if len(shown) > addressSharedNames {
+			more = len(shown) - addressSharedNames
+			shown = shown[:addressSharedNames]
+		}
+		tunnels := strings.Join(shown, ", ")
+		d := Diagnostic{
 			Field:    "Interface.Address",
-			Severity: SeverityWarning,
+			Severity: SeverityInfo,
 			Code:     "address_shared",
-			Message:  fmt.Sprintf("shares Address %s with %s", addr, name),
-			Args:     map[string]string{"address": addr, "tunnel": name},
-		})
+			Message:  fmt.Sprintf("shares Address %s with %s", addr, tunnels),
+			Args:     map[string]string{"address": addr, "tunnel": tunnels},
+		}
+		if more > 0 {
+			d.Code = "address_shared_more"
+			d.Message = fmt.Sprintf("shares Address %s with %s and %d more", addr, tunnels, more)
+			d.Args["more"] = strconv.Itoa(more)
+		}
+		out = append(out, d)
 	}
 	return out
 }

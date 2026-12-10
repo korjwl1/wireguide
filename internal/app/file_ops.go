@@ -34,30 +34,18 @@ func (s *TunnelService) importConfig(name, content string, saved map[string]*con
 		Name:     cfg.Name,
 		Endpoint: endpoint,
 	}
-	// Non-blocking: surface a duplicate-Address warning against the other
-	// saved tunnels. The import has already succeeded, so a failure here must
-	// not fail it.
+	// Non-blocking: report other saved tunnels that share this tunnel's
+	// interface Address. The import has already succeeded, so a failure here
+	// must not fail it.
 	others := saved
 	if others == nil {
 		others = s.otherTunnelConfigs(cfg.Name)
 	}
-	delete(others, cfg.Name) // an overwritten tunnel is not its own duplicate
-	info.Warnings = safeDuplicateAddress(cfg, others)
+	info.Warnings = safeLint(config.DuplicateAddressDiagnostics, cfg, others)
 	if saved != nil {
 		saved[cfg.Name] = cfg
 	}
 	return info, nil
-}
-
-// safeDuplicateAddress runs config.DuplicateAddressDiagnostics but never lets a
-// panic escape.
-func safeDuplicateAddress(cfg *config.WireGuardConfig, others map[string]*config.WireGuardConfig) (ds []config.Diagnostic) {
-	defer func() {
-		if r := recover(); r != nil {
-			ds = nil
-		}
-	}()
-	return config.DuplicateAddressDiagnostics(cfg, others)
 }
 
 // BaseName extracts the filename without extension from a path.
@@ -91,7 +79,7 @@ func (s *TunnelService) LintConfig(editing, content string) ([]config.Diagnostic
 	if err != nil {
 		return []config.Diagnostic{}, nil
 	}
-	ds := safeLint(cfg, s.otherTunnelConfigs(editing))
+	ds := safeLint(config.Lint, cfg, s.otherTunnelConfigs(editing))
 	if ds == nil {
 		ds = []config.Diagnostic{}
 	}
@@ -120,19 +108,17 @@ func (s *TunnelService) otherTunnelConfigs(exclude string) map[string]*config.Wi
 	return others
 }
 
-// lintConfig is the linter safeLint guards; a variable so tests can make it panic.
-var lintConfig = config.Lint
-
-// safeLint runs config.Lint but never lets a panic escape: linting is advisory
+// safeLint runs lint on cfg but never lets a panic escape: linting is advisory
 // and must not be able to kill the GUI or fail an already-saved import.
-func safeLint(cfg *config.WireGuardConfig, others map[string]*config.WireGuardConfig) (ds []config.Diagnostic) {
+func safeLint(lint func(*config.WireGuardConfig, map[string]*config.WireGuardConfig) []config.Diagnostic,
+	cfg *config.WireGuardConfig, others map[string]*config.WireGuardConfig) (ds []config.Diagnostic) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Warn("configuration lint failed")
 			ds = nil
 		}
 	}()
-	return lintConfig(cfg, others)
+	return lint(cfg, others)
 }
 
 // GetConfigText returns the serialized form of a stored tunnel's config.

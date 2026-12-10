@@ -60,8 +60,9 @@ export function BaseName(path) {
  * CheckConflicts loads a tunnel's config and scans local network interfaces
  * for routing overlaps (e.g. Tailscale, another WireGuard instance). The
  * interface scan runs in the GUI process; the shared-Address check asks the
- * helper which tunnels are connected (Tunnel.ActiveTunnels) and is skipped if
- * that call fails. The frontend calls this before Connect so it can show a
+ * helper for its active tunnels (Tunnel.ActiveTunnels: connected, connecting
+ * or disconnecting; not those waiting to reconnect) and is skipped if that
+ * call fails. The frontend calls this before Connect so it can show a
  * warning dialog if conflicts exist.
  * @param {string} name
  * @returns {$CancellablePromise<diag$0.ConflictInfo[]>}
@@ -176,6 +177,16 @@ export function Disconnect() {
  */
 export function DisconnectTunnel(name) {
     return $Call.ByID(1584259497, name);
+}
+
+/**
+ * DisconnectTunnels disconnects each named tunnel in order and stops at the
+ * first failure. A tunnel that is already disconnected counts as success.
+ * @param {string[]} names
+ * @returns {$CancellablePromise<void>}
+ */
+export function DisconnectTunnels(names) {
+    return $Call.ByID(2163903022, names);
 }
 
 /**

@@ -3,6 +3,8 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/korjwl1/wireguide/internal/config"
@@ -36,12 +38,10 @@ func TestLintConfig(t *testing.T) {
 }
 
 func TestSafeLintRecovers(t *testing.T) {
-	orig := lintConfig
-	t.Cleanup(func() { lintConfig = orig })
-	lintConfig = func(*config.WireGuardConfig, map[string]*config.WireGuardConfig) []config.Diagnostic {
+	panics := func(*config.WireGuardConfig, map[string]*config.WireGuardConfig) []config.Diagnostic {
 		panic("lint failure")
 	}
-	if ds := safeLint(&config.WireGuardConfig{}, nil); ds != nil {
+	if ds := safeLint(panics, &config.WireGuardConfig{}, nil); ds != nil {
 		t.Fatalf("recovered panic must yield nil, got %v", ds)
 	}
 }
@@ -138,6 +138,46 @@ func TestImportZipWarnsOnAddressSharedWithEarlierEntry(t *testing.T) {
 	// Whichever entry is imported second is flagged against the first.
 	if warned != 1 {
 		t.Fatalf("expected exactly one warning across the zip, got %d: %+v", warned, results)
+	}
+}
+
+// TestImportZipBundleBoundedWarnings: a provider bundle gives every config the
+// same Address; each entry must carry one diagnostic naming a bounded number
+// of tunnels, not one per earlier entry.
+func TestImportZipBundleBoundedWarnings(t *testing.T) {
+	s := &TunnelService{tunnelStore: storage.NewTunnelStore(t.TempDir())}
+	files := make(map[string]string, 250)
+	for i := 0; i < 250; i++ {
+		files[fmt.Sprintf("wg-%03d.conf", i)] = lintTestConf("10.66.66.2/32")
+	}
+	results, err := s.ImportZipData(buildZip(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 250 {
+		t.Fatalf("got %d results", len(results))
+	}
+	total, more := 0, 0
+	for _, r := range results {
+		if r.Error != "" {
+			t.Fatalf("%s: %s", r.Name, r.Error)
+		}
+		if len(r.Warnings) > 1 {
+			t.Fatalf("%s: %d warnings", r.Name, len(r.Warnings))
+		}
+		total += len(r.Warnings)
+		for _, w := range r.Warnings {
+			if w.Severity != config.SeverityInfo || len(strings.Split(w.Args["tunnel"], ", ")) > 2 {
+				t.Fatalf("%s: %+v", r.Name, w)
+			}
+			if w.Code == "address_shared_more" {
+				more++
+			}
+		}
+	}
+	// The first entry has nothing to share with; every later one has one note.
+	if total != 249 || more != 247 {
+		t.Fatalf("total=%d more=%d", total, more)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -45,8 +46,9 @@ func (s *TunnelService) SetTunnelLatencyProbeTarget(name, target string) error {
 // CheckConflicts loads a tunnel's config and scans local network interfaces
 // for routing overlaps (e.g. Tailscale, another WireGuard instance). The
 // interface scan runs in the GUI process; the shared-Address check asks the
-// helper which tunnels are connected (Tunnel.ActiveTunnels) and is skipped if
-// that call fails. The frontend calls this before Connect so it can show a
+// helper for its active tunnels (Tunnel.ActiveTunnels: connected, connecting
+// or disconnecting; not those waiting to reconnect) and is skipped if that
+// call fails. The frontend calls this before Connect so it can show a
 // warning dialog if conflicts exist.
 func (s *TunnelService) CheckConflicts(name string) ([]diag.ConflictInfo, error) {
 	cfg, err := s.tunnelStore.Load(name)
@@ -63,13 +65,12 @@ func (s *TunnelService) CheckConflicts(name string) ([]diag.ConflictInfo, error)
 		// Non-fatal — don't block connect if the scan itself fails.
 		conflicts = nil
 	}
-	// Another CONNECTED tunnel with the same interface Address is a latent
-	// routing ambiguity; surface it through the same dialog.
 	return append(conflicts, s.addressConflicts(name, cfg)...), nil
 }
 
-// addressConflicts returns an "address" conflict for every currently
-// connected tunnel (other than `name`) that shares an Address IP with cfg.
+// addressConflicts returns an OwnerAddress conflict for every tunnel the
+// helper reports as active (other than `name`) that shares an Address IP
+// with cfg.
 func (s *TunnelService) addressConflicts(name string, cfg *config.WireGuardConfig) []diag.ConflictInfo {
 	if len(cfg.Interface.Address) == 0 {
 		return nil
@@ -78,16 +79,37 @@ func (s *TunnelService) addressConflicts(name string, cfg *config.WireGuardConfi
 	if err := s.call(ipc.MethodActiveTunnels, nil, &resp); err != nil {
 		return nil
 	}
-	connected := make(map[string][]string)
+	active := make(map[string][]string)
 	for _, n := range resp.Names {
 		if n == name {
 			continue
 		}
 		if c, err := s.tunnelStore.Load(n); err == nil {
-			connected[n] = c.Interface.Address
+			active[n] = c.Interface.Address
 		}
 	}
-	return diag.AddressConflicts(cfg.Interface.Address, connected)
+	return sharedAddressConflicts(cfg.Interface.Address, active)
+}
+
+// sharedAddressConflicts reports the tunnels in active whose interface
+// Address shares an IP with newAddrs (prefix length ignored). active maps
+// tunnel name to its Address list and must exclude the tunnel being
+// connected. Results are sorted by tunnel name.
+func sharedAddressConflicts(newAddrs []string, active map[string][]string) []diag.ConflictInfo {
+	names := make([]string, 0, len(active))
+	for n := range active {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var out []diag.ConflictInfo
+	for _, n := range names {
+		shared := config.SharedAddresses(newAddrs, active[n])
+		if len(shared) == 0 {
+			continue
+		}
+		out = append(out, diag.ConflictInfo{InterfaceName: n, Owner: diag.OwnerAddress, OverlappingIPs: shared})
+	}
+	return out
 }
 
 // Connect loads a tunnel config from local storage and asks the helper to
@@ -216,6 +238,17 @@ func (s *TunnelService) DisconnectTunnel(name string) error {
 		s.finishUserDisconnect(name, target)
 	}
 	return err
+}
+
+// DisconnectTunnels disconnects each named tunnel in order and stops at the
+// first failure. A tunnel that is already disconnected counts as success.
+func (s *TunnelService) DisconnectTunnels(names []string) error {
+	for _, n := range names {
+		if err := s.DisconnectTunnel(n); err != nil && !isNotConnectedError(err, n) {
+			return err
+		}
+	}
+	return nil
 }
 
 // isClientClosed returns true for errors caused by the IPC client being closed

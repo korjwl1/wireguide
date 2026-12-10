@@ -208,19 +208,44 @@ func TestLintDuplicateAddress(t *testing.T) {
 	other.Interface.Address = []string{"10.0.0.2/24"} // same IP, different prefix
 	third := lintCfg(t, "MTU = 1380", "10.9.0.0/24")
 	third.Interface.Address = []string{"10.0.0.3/32"}
-	ds := Lint(cfg, map[string]*WireGuardConfig{"Branch": other, "Third": third})
+	fourth := lintCfg(t, "MTU = 1380", "10.9.0.0/24")
+	fourth.Interface.Address = []string{"10.0.0.2/32"}
+	ds := Lint(cfg, map[string]*WireGuardConfig{"Branch": other, "Third": third, "Annex": fourth})
 	var dups []Diagnostic
 	for _, d := range ds {
-		if d.Code == "address_shared" {
+		if d.Code == "address_shared" || d.Code == "address_shared_more" {
 			dups = append(dups, d)
 		}
 	}
-	if len(dups) != 1 || dups[0].Severity != SeverityWarning || dups[0].Field != "Interface.Address" ||
-		dups[0].Message != "shares Address 10.0.0.2/32 with Branch" {
+	if len(dups) != 1 || dups[0].Code != "address_shared" || dups[0].Severity != SeverityInfo ||
+		dups[0].Field != "Interface.Address" || dups[0].Message != "shares Address 10.0.0.2/32 with Annex, Branch" ||
+		dups[0].Args["tunnel"] != "Annex, Branch" || dups[0].Args["more"] != "" {
 		t.Fatalf("unexpected duplicates: %+v", dups)
 	}
 	if find(Lint(cfg, nil), "address_shared") != nil {
 		t.Error("duplicate without others")
+	}
+}
+
+// TestLintDuplicateAddressBundle: provider bundles give every config the same
+// Address, so the output must stay one diagnostic naming a bounded number of
+// tunnels however many share it.
+func TestLintDuplicateAddressBundle(t *testing.T) {
+	cfg := lintCfg(t, "MTU = 1380", "10.0.0.0/24")
+	others := make(map[string]*WireGuardConfig, 249)
+	for i := 0; i < 249; i++ {
+		o := lintCfg(t, "MTU = 1380", "10.9.0.0/24")
+		o.Interface.Address = []string{"10.0.0.2/32"}
+		others[fmt.Sprintf("wg-%03d", i)] = o
+	}
+	ds := DuplicateAddressDiagnostics(cfg, others)
+	if len(ds) != 1 {
+		t.Fatalf("want 1 diagnostic, got %d", len(ds))
+	}
+	d := ds[0]
+	if d.Code != "address_shared_more" || d.Severity != SeverityInfo || d.Args["tunnel"] != "wg-000, wg-001" ||
+		d.Args["more"] != "247" || d.Message != "shares Address 10.0.0.2/32 with wg-000, wg-001 and 247 more" {
+		t.Fatalf("unexpected diagnostic: %+v", d)
 	}
 }
 
