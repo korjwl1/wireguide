@@ -76,8 +76,9 @@ func (s *TunnelService) CheckSSIDPermission() wifi.SSIDPermissionStatus {
 
 // GetLocationAuthorization reports the GUI process's own macOS Location
 // Services state (authorized / denied / restricted / not_determined /
-// unknown). Read-only: it never prompts, and only the GUI process asks —
-// the root helper must never request or report an authorization.
+// disabled / unknown). Read-only: it returns the last state CoreLocation
+// reported and never prompts. Only the GUI process asks — the root helper
+// must never request or report an authorization.
 func (s *TunnelService) GetLocationAuthorization() string {
 	return wifi.LocationAuthorization()
 }

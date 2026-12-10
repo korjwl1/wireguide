@@ -30,6 +30,16 @@ func startSSIDReporter(clients *ipc.ClientHolder, done <-chan struct{}, wg *sync
 		if runtime.GOOS != "darwin" {
 			return
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resendSSIDOnLocationGrant(done, wifi.LocationAuthorizationGranted(), wifi.CurrentSSID,
+				func(ssid string) {
+					reportSSID(clients, ssid)
+					slog.Info("re-sent SSID after Location Services was allowed")
+				}, locationGrantRetryDelays)
+		}()
+
 		last := wifi.CurrentSSID()
 		// Send the initial SSID immediately so the helper starts with the right state.
 		reportSSID(clients, last)
@@ -82,6 +92,43 @@ func startSSIDReporter(clients *ipc.ClientHolder, done <-chan struct{}, wg *sync
 		slog.Info("SSID reporter started (polling)")
 		pollSSID(clients, done, last)
 	}()
+}
+
+// locationGrantRetryDelays: when to read the Wi-Fi name after a grant. The
+// first read is immediate; CoreWLAN can still return "" for a moment after
+// the grant, so it is read again at the later offsets until non-empty.
+var locationGrantRetryDelays = []time.Duration{0, 2 * time.Second, 5 * time.Second, 15 * time.Second}
+
+// resendSSIDOnLocationGrant sends the Wi-Fi name to the helper each time
+// grants fires (Location Services became authorized for this process).
+// Without it a helper that started while the name was unreadable keeps an
+// empty name until the next Wi-Fi change, because the event-driven reporter
+// only sends on change. For each grant it reads the name at the offsets in
+// delays and reports the first non-empty value; an empty name is never
+// reported. Returns when done is closed.
+func resendSSIDOnLocationGrant(done <-chan struct{}, grants <-chan struct{}, read func() string, report func(string), delays []time.Duration) {
+	for {
+		select {
+		case <-done:
+			return
+		case <-grants:
+		}
+		var waited time.Duration
+		for _, d := range delays {
+			if d > waited {
+				select {
+				case <-done:
+					return
+				case <-time.After(d - waited):
+				}
+				waited = d
+			}
+			if ssid := read(); ssid != "" {
+				report(ssid)
+				break
+			}
+		}
+	}
 }
 
 func pollSSID(clients *ipc.ClientHolder, done <-chan struct{}, last string) {

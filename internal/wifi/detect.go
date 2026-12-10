@@ -98,6 +98,9 @@ func detectLinux() string {
 type SSIDPermissionStatus struct {
 	HasWifi       bool `json:"has_wifi"`       // Wi-Fi hardware found
 	HasPermission bool `json:"has_permission"` // SSID access granted (or no WiFi to check)
+	// LocationAuth is this process's Location Services state
+	// (LocationAuthorization) at the time of the check.
+	LocationAuth string `json:"location_auth"`
 }
 
 // CheckSSIDPermission returns whether the process can read the current SSID.
@@ -105,16 +108,17 @@ type SSIDPermissionStatus struct {
 // the "permission denied" case by checking if the WiFi interface has an IP
 // (we're connected) but networksetup still returns "not associated".
 func CheckSSIDPermission() SSIDPermissionStatus {
+	auth := LocationAuthorization()
 	if runtime.GOOS != "darwin" {
-		return SSIDPermissionStatus{HasWifi: false, HasPermission: true}
+		return SSIDPermissionStatus{HasWifi: false, HasPermission: true, LocationAuth: auth}
 	}
 	iface := discoverWiFiInterface()
 	if iface == "" {
-		return SSIDPermissionStatus{HasWifi: false, HasPermission: true}
+		return SSIDPermissionStatus{HasWifi: false, HasPermission: true, LocationAuth: auth}
 	}
 	// If we can read a non-empty SSID, permission is clearly granted.
 	if CurrentSSID() != "" {
-		return SSIDPermissionStatus{HasWifi: true, HasPermission: true}
+		return SSIDPermissionStatus{HasWifi: true, HasPermission: true, LocationAuth: auth}
 	}
 	// SSID is empty — could be "not on WiFi" or "permission denied".
 	// Check if the interface has an IP: if yes, we're connected but can't
@@ -124,10 +128,10 @@ func CheckSSIDPermission() SSIDPermissionStatus {
 	out, err := exec.CommandContext(ctx, "ipconfig", "getifaddr", iface).Output()
 	if err != nil || strings.TrimSpace(string(out)) == "" {
 		// Not connected to WiFi — permission state is unknown but irrelevant.
-		return SSIDPermissionStatus{HasWifi: true, HasPermission: true}
+		return SSIDPermissionStatus{HasWifi: true, HasPermission: true, LocationAuth: auth}
 	}
 	// Connected but can't see SSID → permission denied.
-	return SSIDPermissionStatus{HasWifi: true, HasPermission: false}
+	return SSIDPermissionStatus{HasWifi: true, HasPermission: false, LocationAuth: auth}
 }
 
 // KnownSSIDs returns the system's saved wireless network names so the

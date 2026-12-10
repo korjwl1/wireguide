@@ -42,10 +42,20 @@ func RequestLocationAuthorization() {
 	C.cwRequestLocationAuthorization()
 }
 
-// locationAuthorizationRaw returns the raw CLAuthorizationStatus of this
-// process (-1 when unavailable). Read-only: never prompts.
+// locationAuthorizationRaw returns the last Location Services state the
+// main-thread CLLocationManager reported: a CLAuthorizationStatus, -2 when
+// Location Services is off for the whole Mac, or -1 when none has been
+// reported. It reads a cached value: no CoreLocation call, never prompts.
 func locationAuthorizationRaw() int {
 	return int(C.cwLocationAuthorizationStatus())
+}
+
+// goLocationAuthChanged is called from a private serial dispatch queue each
+// time the CLLocationManager reports a Location Services state.
+//
+//export goLocationAuthChanged
+func goLocationAuthChanged(raw C.int) {
+	noteLocationAuthStatus(int(raw))
 }
 
 // wifiInterfaceNameCoreWLAN returns the BSD name of the Wi-Fi interface via CoreWLAN.
