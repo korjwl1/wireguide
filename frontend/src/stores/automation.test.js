@@ -94,6 +94,18 @@ test('the Location Services state is read only while the Wi-Fi name is unreadabl
   } finally { stopAutomationPolling(); }
 });
 
+test('stopping polling forgets the Location Services state', async () => {
+  try {
+    startAutomationPolling({
+      async GetAutomationPreview() { return { available: true, ssid_unknown: true, tunnels: [] }; },
+      async GetLocationAuthorization() { return 'denied'; },
+    });
+    await settle();
+    assert.equal(get(locationAuth), 'denied');
+  } finally { stopAutomationPolling(); }
+  assert.equal(get(locationAuth), 'unknown');
+});
+
 test('a burst of refresh requests coalesces into one follow-up request', async () => {
   const first = deferred();
   let calls = 0;

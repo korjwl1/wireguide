@@ -51,7 +51,9 @@ export function verdictTone(v) {
 // Why the Wi-Fi name is unreadable. With a known Location Services state
 // the line says so precisely instead of guessing.
 export function unknownSSIDText(tr, locAuth) {
-  if (locAuth === 'denied' || locAuth === 'restricted') return tr('automation.why.net_unknown_denied');
+  if (locAuth === 'denied') return tr('automation.why.net_unknown_denied');
+  if (locAuth === 'restricted') return tr('automation.why.net_unknown_restricted');
+  if (locAuth === 'disabled') return tr('automation.why.net_unknown_disabled');
   if (locAuth === 'not_determined') return tr('automation.why.net_unknown_not_allowed');
   // Allowed, yet the name is blank: a roam / reconnect, not a permission issue.
   if (locAuth === 'authorized') return tr('automation.why.net_unknown_roaming');

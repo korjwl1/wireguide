@@ -24,7 +24,7 @@ export const automationVerdicts = derived(automationPreview, (preview) => {
 // where polling is slow (Windows/Linux).
 export const automationCheckedAt = writable(0);
 // Location Services status of the GUI process (authorized / denied /
-// restricted / not_determined / unknown). Only fetched while the preview
+// restricted / not_determined / disabled / unknown). Only fetched while the preview
 // reports an unreadable Wi-Fi name, so a healthy network costs nothing.
 export const locationAuth = writable('unknown');
 
@@ -178,4 +178,5 @@ export function stopAutomationPolling() {
   wantFast = false;
   rerun = false;
   lastStatus = null;
+  locationAuth.set('unknown');
 }
