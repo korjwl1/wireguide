@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fileBase64, sanitizeImportName, uniqueImportName, warningText, importedMessage, joinNotes } from './imports.js';
+import { fileBase64, sanitizeImportName, uniqueImportName, warningText, importedMessage } from './imports.js';
 
 test('oversized picker files are rejected before reading bytes', async () => {
   let reads = 0;
@@ -60,13 +60,6 @@ test('warningText renders the bounded "and N more" form', () => {
   const more = { code: 'address_shared_more', message: 'x',
     args: { address: '10.66.66.2/32', tunnel: 'wg-000, wg-001', more: '247' } };
   assert.equal(warningText([more], tr), 'shares Address 10.66.66.2/32 with wg-000, wg-001 and 247 more');
-});
-
-test('joinNotes combines every non-empty note into one toast', () => {
-  assert.equal(joinNotes([]), '');
-  assert.equal(joinNotes(['', undefined]), '');
-  assert.equal(joinNotes(['Automation rules not updated: x', '', 'shares Address 10.66.66.2/32 with home-vpn']),
-    'Automation rules not updated: x\nshares Address 10.66.66.2/32 with home-vpn');
 });
 
 test('duplicate-Address strings exist in every language', () => {

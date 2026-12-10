@@ -56,19 +56,10 @@ export function warningText(diagnostics, tr) {
     .join('; ');
 }
 
-/** Toast text after a successful import, with any warning appended. */
+/** Toast text after a successful import, with any shared-Address note appended. */
 export function importedMessage(name, diagnostics, tr) {
   const warning = warningText(diagnostics, tr);
   return warning
     ? tr('app.imported_with_warning', { name, warning })
     : tr('app.imported', { name });
-}
-
-/**
- * One toast text for several notes collected during a single action (the
- * toast has one slot, so separate toasts would replace each other). Empty
- * notes are dropped; returns '' when nothing is left.
- */
-export function joinNotes(notes) {
-  return (notes || []).filter(Boolean).join('\n');
 }
