@@ -149,7 +149,8 @@
     "hover_nxdomain": "トンネルのサーバーが知らない名前は NXDOMAIN を返し、システム DNS へのフォールバックはありません。",
     "hover_dig": "dig はドメイン別 DNS を回避してサーバーに直接問い合わせます。アプリから見える結果は dscacheutil -q host -a name <名前>(macOS)または resolvectl query <名前>(Linux)で確認してください。",
     "hover_match": "ドメイン別 DNS: {domain} とそのサブドメインのクエリはこのトンネルの DNS サーバーへ、それ以外はシステム DNS を使います。",
-    "address_shared": "{tunnel} と Address {address} を共有しています"
+    "address_shared": "{tunnel} と Address {address} を共有しています",
+    "address_shared_more": "{tunnel} ほか {more} 個のトンネルと Address {address} を共有しています"
   },
   "settings": {
     "automation_backup_recovery": "以前の自動化ルールのバックアップが設定フォルダーにあります。復元する前に内容を確認してください。",
@@ -266,7 +267,7 @@
     "and_more": "… ほか {n} 件",
     "address_title": "インターフェース Address の重複",
     "same_address": "同じ Address",
-    "address_message": "接続中のトンネルがすでに同じインターフェース Address を使用しています。2 つのトンネルが 1 つのアドレスを使うとルーティングが曖昧になる場合があります。先にそのトンネルを切断するか、そのまま接続できます。",
+    "address_message": "すでにアクティブな（接続済み・接続中・切断中の）トンネルが同じインターフェース Address を使用しています。2 つのトンネルが 1 つのアドレスを使うとルーティングが曖昧になる場合があります。先にそのトンネルを切断するか、そのまま接続できます。",
     "disconnect_and_connect": "{names} を切断して接続",
     "disconnect_failed": "切断に失敗しました: {error}"
   },

@@ -30,7 +30,7 @@
   import { compactList, listSort, listActiveOnTop, listPaneWidth, saveListPrefs, LIST_PANE_MIN, LIST_PANE_MAX, LIST_PANE_DEFAULT } from './stores/ui.js';
   import { errText } from './lib/errors.js';
   import { createEventScope } from './lib/event-scope.js';
-  import { uniqueImportName, fileBase64, checkImportSize, warningText, importedMessage, isNotConnectedError, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
+  import { uniqueImportName, fileBase64, checkImportSize, warningText, importedMessage, joinNotes, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
   import { t, setLanguage, detectLanguage } from './i18n/index.js';
   import { TunnelService } from '../bindings/github.com/korjwl1/wireguide/internal/app';
   import Icon from './lib/Icon.svelte';
@@ -510,12 +510,13 @@
 
   async function doSave(e) {
     const { name: saveName, content: saveContent } = e.detail;
-    // Capture the original name into a local at the top of doSave —
-    // editorOriginalName is reset by handleEdit on every Edit click,
-    // and an Edit on a *different* tunnel arriving while UpdateConfig
-    // is in flight would otherwise make the rollback rename to the
-    // wrong target.
+    // Capture editor state into locals at the top of doSave —
+    // editorOriginalName and editorIsNew are reset by handleEdit on every
+    // Edit click, and an Edit on a *different* tunnel arriving while
+    // UpdateConfig is in flight would otherwise make the rollback rename to
+    // the wrong target.
     const originalName = editorOriginalName;
+    const isNew = editorIsNew;
     editorErrors = [];
 
     if (!saveName) {
@@ -523,21 +524,23 @@
       return;
     }
 
+    // Notes from this save (automation-rules warnings, shared Address) go
+    // into one toast so a later note cannot replace an earlier one.
+    const notes = [];
+    const rulesNote = (result) => result?.warning ? $t('app.profile_rules_warning') + ': ' + result.warning : '';
     try {
       const errors = await TunnelService.ValidateConfig(saveContent);
       if (errors && errors.length > 0) {
         editorErrors = errors;
         return;
       }
-      let saveWarning = '';
-      if (editorIsNew) {
+      if (isNew) {
         const info = await TunnelService.ImportConfig(saveName, saveContent);
-        saveWarning = warningText(info?.warnings, $t);
+        notes.push(warningText(info?.warnings, $t));
       } else {
         const renamed = saveName !== originalName;
         if (renamed) {
-          const result = await TunnelService.RenameTunnel(originalName, saveName);
-          if (result?.warning) showToast($t('app.profile_rules_warning') + ': ' + result.warning, 10000);
+          notes.push(rulesNote(await TunnelService.RenameTunnel(originalName, saveName)));
         }
         try {
           await TunnelService.UpdateConfig(saveName, saveContent);
@@ -550,10 +553,9 @@
           // genuinely-broken state.
           if (renamed) {
             try {
-              const result = await TunnelService.RenameTunnel(saveName, originalName);
-              if (result?.warning) showToast($t('app.profile_rules_warning') + ': ' + result.warning, 10000);
+              notes.push(rulesNote(await TunnelService.RenameTunnel(saveName, originalName)));
             } catch (rollbackErr) {
-              showToast($t('app.rename_rollback_failed') + ': ' + errText(rollbackErr));
+              notes.push($t('app.rename_rollback_failed') + ': ' + errText(rollbackErr));
             }
           }
           throw err;
@@ -563,15 +565,17 @@
         }
       }
       showEditor = false;
-      if (!editorIsNew) {
+      if (!isNew) {
         try {
-          saveWarning = warningText(await TunnelService.LintConfig(saveName, saveContent), $t);
+          notes.push(warningText(await TunnelService.LintConfig(saveName, saveContent), $t));
         } catch (_) { /* advisory only */ }
       }
-      if (saveWarning) showToast(saveWarning, 8000);
       await refreshTunnels(TunnelService);
     } catch (err) {
       editorErrors = [errText(err)];
+    } finally {
+      const text = joinNotes(notes);
+      if (text) showToast(text, 10000);
     }
   }
 
@@ -645,17 +649,15 @@
     const target = pendingConnectName;
     showConflictWarning = false;
     try {
-      for (const n of names) {
-        try {
-          await TunnelService.DisconnectTunnel(n);
-        } catch (err) {
-          // Already disconnected while the dialog was open: the goal is met.
-          if (!isNotConnectedError(errText(err))) throw err;
-        }
-      }
+      await TunnelService.DisconnectTunnels(names);
     } catch (err) {
       showToast($t('conflict.disconnect_failed', { error: errText(err) }));
       return;
+    } finally {
+      conflictList = [];
+      pendingConnectName = '';
+      await refreshTunnels(TunnelService);
+      await refreshStatus(TunnelService);
     }
     await doConnectFinal(target);
   }
@@ -917,10 +919,11 @@
         <h3 id="zip-result-title">{$t('import.zip_result_title')}</h3>
         <div class="zip-result-list">
           {#each zipResults as r}
+            {@const warning = r.error ? '' : warningText(r.warnings, $t)}
             <div class="zip-result-row">
               <span class="zip-result-icon" class:zip-ok={!r.error} class:zip-err={!!r.error}>{r.error ? '✕' : '✓'}</span>
               <span class="zip-result-name" class:zip-err={!!r.error}>{r.name}</span>
-              {#if r.error}<span class="zip-result-msg">{r.error}</span>{:else if warningText(r.warnings, $t)}<span class="zip-result-msg">{warningText(r.warnings, $t)}</span>{/if}
+              {#if r.error}<span class="zip-result-msg">{r.error}</span>{:else if warning}<span class="zip-result-msg">{warning}</span>{/if}
             </div>
           {/each}
         </div>
@@ -1409,7 +1412,7 @@
     box-shadow: var(--shadow-md);
     z-index: 300;
     max-width: 480px;
-    white-space: normal;
+    white-space: pre-line;
     word-break: break-word;
   }
 

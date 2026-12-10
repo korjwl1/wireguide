@@ -149,7 +149,8 @@
     "hover_nxdomain": "A name that the tunnel's server does not know returns NXDOMAIN; there is no fallback to system DNS.",
     "hover_dig": "dig queries servers directly and bypasses split DNS. To test what apps see, use dscacheutil -q host -a name <name> (macOS) or resolvectl query <name> (Linux).",
     "hover_match": "Split DNS: queries for {domain} and its subdomains go to this tunnel's DNS server; everything else uses system DNS.",
-    "address_shared": "shares Address {address} with {tunnel}"
+    "address_shared": "shares Address {address} with {tunnel}",
+    "address_shared_more": "shares Address {address} with {tunnel} and {more} more"
   },
   "settings": {
     "automation_backup_recovery": "A backup of earlier automation rules is available in the settings folder. Review it before restoring rules.",
@@ -266,7 +267,7 @@
     "and_more": "… and {n} more",
     "address_title": "Shared interface Address",
     "same_address": "same Address",
-    "address_message": "A connected tunnel already uses the same interface Address. Two tunnels claiming one address can make routing ambiguous. You can disconnect it first, or connect anyway.",
+    "address_message": "A tunnel that is already active (up, connecting or disconnecting) uses the same interface Address. Two tunnels claiming one address can make routing ambiguous. You can disconnect it first, or connect anyway.",
     "disconnect_and_connect": "Disconnect {names} and Connect",
     "disconnect_failed": "Disconnect failed: {error}"
   },

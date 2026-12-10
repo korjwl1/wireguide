@@ -149,7 +149,8 @@
     "hover_nxdomain": "隧道服务器不认识的名称会返回 NXDOMAIN，不会回退到系统 DNS。",
     "hover_dig": "dig 会绕过拆分 DNS 直接查询服务器。要测试应用实际看到的结果，请使用 dscacheutil -q host -a name <名称>（macOS）或 resolvectl query <名称>（Linux）。",
     "hover_match": "拆分 DNS：{domain} 及其子域名的查询会发送到此隧道的 DNS 服务器，其余查询使用系统 DNS。",
-    "address_shared": "与 {tunnel} 共用 Address {address}"
+    "address_shared": "与 {tunnel} 共用 Address {address}",
+    "address_shared_more": "与 {tunnel} 及另外 {more} 条隧道共用 Address {address}"
   },
   "settings": {
     "automation_backup_recovery": "设置文件夹中提供了早期自动化规则的备份。恢复规则前请先检查。",
@@ -266,7 +267,7 @@
     "and_more": "…… 还有 {n} 项",
     "address_title": "接口 Address 重复",
     "same_address": "相同的 Address",
-    "address_message": "已连接的隧道正在使用相同的接口 Address。两条隧道占用同一地址可能导致路由不明确。你可以先断开它，或直接连接。",
+    "address_message": "已有处于活动状态（已连接、正在连接或正在断开）的隧道在使用相同的接口 Address。两条隧道占用同一地址可能导致路由不明确。你可以先断开它，或直接连接。",
     "disconnect_and_connect": "断开 {names} 并连接",
     "disconnect_failed": "断开失败：{error}"
   },

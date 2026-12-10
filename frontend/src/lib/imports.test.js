@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fileBase64, sanitizeImportName, uniqueImportName, warningText, importedMessage, isNotConnectedError } from './imports.js';
+import { fileBase64, sanitizeImportName, uniqueImportName, warningText, importedMessage, joinNotes } from './imports.js';
 
 test('oversized picker files are rejected before reading bytes', async () => {
   let reads = 0;
@@ -55,20 +55,28 @@ test('importedMessage appends the warning only when there is one', () => {
     'Imported “office-vpn” — shares Address 10.66.66.2/32 with home-vpn');
 });
 
-test('isNotConnectedError matches only the already-disconnected error', () => {
-  assert.equal(isNotConnectedError('tunnel "home-vpn" is not connected'), true);
-  assert.equal(isNotConnectedError('Is Not Connected'), true);
-  assert.equal(isNotConnectedError('permission denied'), false);
-  assert.equal(isNotConnectedError(undefined), false);
+test('warningText renders the bounded "and N more" form', () => {
+  const tr = makeTr(load('en'));
+  const more = { code: 'address_shared_more', message: 'x',
+    args: { address: '10.66.66.2/32', tunnel: 'wg-000, wg-001', more: '247' } };
+  assert.equal(warningText([more], tr), 'shares Address 10.66.66.2/32 with wg-000, wg-001 and 247 more');
+});
+
+test('joinNotes combines every non-empty note into one toast', () => {
+  assert.equal(joinNotes([]), '');
+  assert.equal(joinNotes(['', undefined]), '');
+  assert.equal(joinNotes(['Automation rules not updated: x', '', 'shares Address 10.66.66.2/32 with home-vpn']),
+    'Automation rules not updated: x\nshares Address 10.66.66.2/32 with home-vpn');
 });
 
 test('duplicate-Address strings exist in every language', () => {
-  const want = [['lint', 'address_shared'], ['app', 'imported_with_warning'], ['conflict', 'address_title'],
+  const want = [['lint', 'address_shared'], ['lint', 'address_shared_more'], ['app', 'imported_with_warning'], ['conflict', 'address_title'],
     ['conflict', 'same_address'], ['conflict', 'address_message'], ['conflict', 'disconnect_and_connect'],
     ['conflict', 'disconnect_failed']];
-  for (const l of ['en', 'ko', 'ja', 'zh']) {
+  for (const l of ['en', 'ko', 'ja', 'zh', 'es']) {
     const d = load(l);
     for (const [sec, k] of want) assert.ok(typeof d[sec]?.[k] === 'string' && d[sec][k] !== '', `${l}: ${sec}.${k}`);
     assert.match(d.app.imported_with_warning, /\{name\}.*\{warning\}/, l);
+    for (const p of ['{address}', '{tunnel}', '{more}']) assert.ok(d.lint.address_shared_more.includes(p), `${l}: ${p}`);
   }
 });

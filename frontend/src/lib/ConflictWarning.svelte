@@ -6,8 +6,9 @@
   export let conflicts = [];
   const dispatch = createEventDispatcher();
 
-  // Connected tunnels that share this tunnel's interface Address (owner
-  // "address"); the dialog can offer to disconnect them first.
+  // Active tunnels (up, connecting or disconnecting) that share this tunnel's
+  // interface Address (owner "address"); the dialog can offer to disconnect
+  // them first.
   const ADDRESS_OWNER = 'address';
   $: addressConflicts = conflicts.filter((c) => c.owner === ADDRESS_OWNER);
   $: routeConflicts = conflicts.filter((c) => c.owner !== ADDRESS_OWNER);
