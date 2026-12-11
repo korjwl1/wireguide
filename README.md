@@ -177,7 +177,7 @@ and choose Retry; reinstalling does not override that choice.
 
 ```bash
 brew install go node
-go install github.com/go-task/task/v3/cmd/task@v3.54.0
+go install github.com/go-task/task/v3/cmd/task@v3.55.0
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
 task build
@@ -357,7 +357,7 @@ graph LR
 
 | Component | Technology |
 |-----------|-----------|
-| Language | Go 1.26.10+ |
+| Language | Go 1.26.12+ |
 | GUI | [Wails v3](https://wails.io) |
 | Frontend | Svelte + Vite |
 | WireGuard | [wireguard-go](https://git.zx2c4.com/wireguard-go) + [wgctrl-go](https://github.com/WireGuard/wgctrl-go) |
