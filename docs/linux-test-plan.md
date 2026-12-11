@@ -1,19 +1,25 @@
 # Linux verification plan
 
 Target baseline: Debian 13 / Raspberry Pi OS, ARM64, Wayland (`labwc`) and
-WayVNC. The Wails beta build requires GTK4 and WebKitGTK 6.0 (for example,
+WayVNC. The Wails v3 build requires GTK4 and WebKitGTK 6.0 (for example,
 Ubuntu 24.04+ or Debian 13). CI covers both AMD64 and ARM64.
 
 ## Automated gate
 
 - Clean frontend install and production build (`npm ci`, `npm run build`).
 - Go unit tests and vet after `frontend/dist` exists.
-- Race tests on Linux AMD64 CI. Raspberry Pi's 39-bit ARM64 VMA layout is not
-  supported by Go's race runtime, so `-race` cannot run on this device.
+- Race tests on Linux AMD64 and ARM64 CI (GitHub-hosted ARM64 runners).
+  Raspberry Pi's 39-bit ARM64 VMA layout is not supported by Go's race
+  runtime, so `-race` cannot run on the Pi itself.
+- `govulncheck` for the Linux build.
+- nftables kill-switch recovery in an isolated network namespace
+  (`WIREGUIDE_TEST_NFT=1`).
 - Native Wails production build and `ldd` missing-library check.
-- DEB generation, metadata inspection, desktop-file validation, and simulated
-  APT installation.
-- Repeat the native build on ARM64 hardware before a release.
+- Native GTK4 connection icon and webview round trip under Xvfb.
+- DEB and RPM generation with metadata and contents inspection; RPM
+  installation and `wireguide ctl --help` in a Fedora container.
+- ARM64 is built natively in CI. Repeat on Raspberry Pi hardware for the GUI
+  and Wayland checks below.
 
 ## GUI and desktop integration
 
@@ -73,7 +79,7 @@ kill-switch defect can sever the SSH/VNC session used to test it.
 |---|---|---|---|
 | Elevation/helper | PolicyKit + Unix socket/peer UID | launchd helper | UAC + named pipe |
 | Tunnel/routes | TUN + `ip` policy routing | utun + route socket | Wintun/IP Helper APIs |
-| DNS | resolved/resolvconf/resolv.conf | networksetup | Windows IP APIs |
+| DNS | resolved/resolvconf/resolv.conf | networksetup; scutil for split DNS | Windows IP APIs |
 | Kill switch | nftables | pf | Windows firewall/WFP path |
 | Wi-Fi identity | NetworkManager + `/proc` ARP | CoreWLAN | WLAN/IP Helper APIs |
 | Sleep/network events | logind + netlink | IOKit/SystemConfiguration | Windows notifications |

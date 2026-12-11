@@ -47,7 +47,13 @@ if (-not (Test-Path $src)) {
     throw "wintun.dll not found at $src (unknown arch: $dllArch)"
 }
 
+$license = Join-Path $tmpDir "wintun\LICENSE.txt"
+if (-not (Test-Path $license)) {
+    throw "wintun LICENSE.txt not found at $license"
+}
+
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Copy-Item $src (Join-Path $OutDir 'wintun.dll') -Force
+Copy-Item $license (Join-Path $OutDir 'wintun-LICENSE.txt') -Force
 Remove-Item -Recurse -Force $tmpDir
 Write-Host "Bundled $dllArch wintun.dll to $OutDir"

@@ -26,7 +26,8 @@ func ParseBackendKind(value string) BackendKind {
 func (k BackendKind) String() string { return string(k) }
 
 // Supported reports whether this build can create the requested backend.
-// Userspace is available everywhere; the kernel backend is Windows-only.
+// Userspace is available everywhere; the kernel backend exists on Windows
+// (WireGuardNT) and Linux (in-kernel module).
 func (k BackendKind) Supported() bool {
 	switch k {
 	case BackendKernel:

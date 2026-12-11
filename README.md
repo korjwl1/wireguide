@@ -65,23 +65,24 @@ That means most of WireGuide runs silently in the background.
 - Drag-and-drop `.conf` import (also QR and ZIP)
 - A list of tunnels, each with one big toggle (sortable, resizable, optional compact mode)
 - A tray icon that shows whether you're connected
-- Per-tunnel **Automation** — connect or disconnect a tunnel automatically based on which network you're on (by Wi-Fi SSID, subnet, or the router's MAC address, with "is" / "is not" matching; rules are ordered by priority and drag-reorderable)
+- Per-tunnel **Automation** — connect or disconnect a tunnel automatically based on which network you're on (by Wi-Fi SSID, subnet, or the router's MAC address, with "is" / "is not" matching; rules are ordered by priority and drag-reorderable). On macOS 14+, Wi-Fi (SSID) rules need Location Services permission for WireGuide; without it the Wi-Fi name is unknown and "is not" SSID rules hold (see [below](#command-line))
 - A **command-line interface** (`wireguide ctl …`) for scripting — see below
 
 ### What runs silently underneath
 
 - **Sleep/wake recovery** — the tunnel comes back after the lid closes
 - **Route monitor** — keeps working when you move between Wi-Fi and Ethernet
-- **Kill switch** — uses the OS-native firewall (`pf` on macOS, WFP on Windows, `nftables` on Linux). The current reconnect path temporarily suspends firewall protection while rebuilding the tunnel; ordinary traffic can leave through the physical network during that interval. See [the reconnect policy](docs/DESIGN.md#firewall-suspension-during-reconnect).
-- **Health check + auto-reconnect** — fixes a stalled handshake without the user noticing
-- **DNS protection** — DNS queries are pinned to the tunnel
-- **Conflict detection** — warns when another VPN (Tailscale, another WG interface) would step on routes
+- **Kill switch** (opt-in, Settings) — uses the OS-native firewall (`pf` on macOS, WFP on Windows, `nftables` on Linux). The current reconnect path temporarily suspends firewall protection while rebuilding the tunnel; ordinary traffic can leave through the physical network during that interval. See [the reconnect policy](docs/DESIGN.md#firewall-suspension-during-reconnect).
+- **Health check + auto-reconnect** (opt-in, Settings) — reconnects when no new handshake arrives for 180 seconds. Each tunnel can also enable a ping check that reconnects when IP addresses inside the tunnel stop answering
+- **DNS protection** (opt-in, Settings) — DNS queries are pinned to the tunnel. Applied automatically for full-tunnel connections on Windows
+- **Conflict detection** — warns when another VPN (Tailscale, another WG interface) would step on routes, or when an active WireGuide tunnel already uses the same interface Address. The GUI offers to disconnect it first, the editor shows a note, and `wireguide ctl connect` prints a warning and proceeds
+- **Log flood control** — repeated wireguard-go error lines are written once per 60 seconds, with a `suppressed_repeats` count of the lines held back
 - **Kernel-mode option (Windows, Linux)** — switch the data plane to the official WireGuardNT driver on Windows or the in-kernel WireGuard module on Linux in Settings
 
 ### For the person who set up the server
 
 - Config editor with WireGuard syntax highlighting and autocomplete (CodeMirror 6)
-- DNS leak test and route table view
+- DNS leak test and route table view. Split-DNS tunnels get a per-domain resolver check (registered / not registered / other resolver / mDNS), and **Try a name** shows which resolver answers a given name
 - Real-time RX/TX dashboard
 - Multi-tunnel — keep dev / staging / prod connected at once
 - Per-tunnel notes and connection history
@@ -98,19 +99,24 @@ That means most of WireGuide runs silently in the background.
 
 WireGuide ships fewer knobs than most desktop VPN clients on purpose. The trade is that the few it does ship are meant to be boring and reliable.
 
-- **Privilege separation.** A single binary runs in two modes. The GUI runs unprivileged. A small helper runs as root / Administrator. They talk over a local Unix socket (macOS/Linux) or named pipe (Windows). Nothing is exposed over HTTP or the network.
+- **Privilege separation.** A single binary runs in two modes. The GUI runs unprivileged. A small helper runs as root / Administrator. They talk over a local Unix socket (macOS/Linux) or named pipe (Windows). Nothing is exposed over HTTP or the network. Closing the window keeps WireGuide running in the tray; Quit disconnects every tunnel and stops the helper.
 - **macOS helper activation.** After installation, launchd starts the helper on socket contact. Administrator authorization is reserved for installation, upgrades or repair. A CLI probe cannot activate automation.
 - **OS-native firewall.** The kill switch uses `pf` (macOS), WFP (Windows), or `nftables` (Linux). The [reconnect policy](docs/DESIGN.md#firewall-suspension-during-reconnect) describes when protection is suspended.
-- **WireGuard engine.** Uses [wireguard-go](https://git.zx2c4.com/wireguard-go) with Wintun by default; Windows can switch to the official WireGuardNT kernel driver, and Linux can switch to the in-kernel WireGuard module, in Settings. Standard WireGuard configurations.
+- **WireGuard engine.** Uses [wireguard-go](https://git.zx2c4.com/wireguard-go) by default (with Wintun on Windows); Windows can switch to the official WireGuardNT kernel driver, and Linux can switch to the in-kernel WireGuard module, in Settings. Standard WireGuard configurations.
 - **Recorded verification.** Pull requests run a Windows/macOS/Linux test matrix. Runtime checks record the actual hardware and scenarios exercised; see [tested coverage](#tested-coverage) and the [0.6.0 verification report](docs/analysis/macos-native-verification-20261015.md#full-application-verification--2026-10-21).
 
-If something breaks, helper logs are plain text — not behind a paywall. Open an issue and attach them. On macOS they are readable only by root: `sudo tail -n 200 /var/log/wireguide-helper.log`.
+If something breaks, logs are plain text — not behind a paywall. Open an issue and attach them:
+
+- **All platforms:** the in-app **Logs** tab shows the live log; **Copy** puts it on the clipboard.
+- **macOS:** the helper writes `/var/log/wireguide-helper.log` (rotated) and `/var/log/wireguide-helper.stderr.log` (panics and runtime output). Both are readable only by root (mode 0640): `sudo tail -n 200 /var/log/wireguide-helper.log /var/log/wireguide-helper.stderr.log`.
+- **Windows:** the helper writes a log file only when `WIREGUIDE_HELPER_STDERR=1` is set: `%ProgramData%\wireguide\helper-stderr.log` (rotated) and `helper-stderr.panic.log` beside it.
+- **Linux:** there is no helper log file; use the Logs tab.
 
 ---
 
 ## Install
 
-Tested on **macOS 15+ (Apple Silicon)**, **Windows 11 (amd64)**, and **Linux (Debian 13 / Raspberry Pi OS, amd64/arm64)** — see [what's actually been exercised](#tested-coverage) below.
+Release builds run on **macOS 12+ (Apple Silicon only)**, **Windows 11 (amd64/arm64)**, and **Linux (DEB/RPM, amd64/arm64)**. For the hardware and versions actually tested, see [tested coverage](#tested-coverage) below.
 
 ### macOS (Homebrew) — recommended
 
@@ -175,8 +181,9 @@ and choose Retry; reinstalling does not override that choice.
 
 ### Build from Source
 
+Requires Go 1.26.x (Go 1.27 drops macOS 12; `brew install go` installs the latest Go, so install a 1.26 release instead) and the Node.js version in `.nvmrc`. Linux builds also need the GTK 4 and WebKitGTK 6.0 development packages. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup.
+
 ```bash
-brew install go node
 go install github.com/go-task/task/v3/cmd/task@v3.55.0
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
@@ -263,6 +270,10 @@ WireGuide ships a small CLI, `wireguide ctl`, for scripting and automation. Like
 helper over the local socket — so unlike `wg-quick` it needs no per-command
 `sudo`, works the same on macOS/Windows/Linux, and shares the GUI's tunnel store.
 
+`wireguide` is on your `PATH` after a Homebrew install, the Windows installer, or
+the DEB/RPM package. For a manual macOS install, call the binary inside the app
+bundle: `/Applications/WireGuide.app/Contents/MacOS/wireguide ctl …`.
+
 ```
 wireguide ctl start                     # launch WireGuide (app + helper) and wait
 wireguide ctl stop                      # quit WireGuide (app + helper)
@@ -289,11 +300,11 @@ wireguide ctl set dns-protection <on|off>   # pin DNS to the tunnel
 wireguide ctl set healthcheck <on|off>
 wireguide ctl set pin-interface <on|off>
 wireguide ctl set loglevel <debug|info|warn|error>
-wireguide ctl dnsleak                        # check whether DNS leaks outside the tunnel
+wireguide ctl dnsleak                        # DNS leak check (split DNS: per-domain resolver check)
 wireguide ctl routes                         # OS routing table
 
 # Teach coding agents (Claude Code, Codex, ...) how to drive the CLI:
-wireguide ctl install-skills
+wireguide ctl install-skills [--target claude,codex,opencode,hermes]
 
 # e.g. turn the work VPN off on the office network, on everywhere else:
 wireguide ctl automation add work disconnect mac:b0:38:6c:54:8b:ab
@@ -307,7 +318,10 @@ wireguide ctl automation add remote connect not-ssid:HomeWiFi
 **"is not" rules.** A negated rule matches only when the value is known and
 different. While it is unknown the tunnel is left alone and later rules are
 *not* tried: a blank Wi-Fi name during a roam, a network that changed less
-than ~15 seconds ago, or no default route. A blank Wi-Fi name on an Ethernet
+than ~15 seconds ago, or no default route. On macOS 14+ the Wi-Fi name is also
+unknown until WireGuide has Location Services permission, so "is not" SSID
+rules hold until you allow it in **System Settings → Privacy & Security →
+Location Services**. A blank Wi-Fi name on an Ethernet
 or USB-tethered connection counts as "no Wi-Fi" and matches. Positive rules
 are unchanged (no delay; unknown input just doesn't match). If you connect or
 disconnect a tunnel by hand, automation leaves that tunnel alone until the

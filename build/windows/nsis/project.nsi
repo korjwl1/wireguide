@@ -109,6 +109,7 @@ Section
     # wireguard-go loads wintun.dll dynamically from the EXE directory at first
     # TUN creation. Bundled here by `task vendor:wintun` during build.
     File "..\..\..\bin\wintun.dll"
+    File "..\..\..\bin\wintun-LICENSE.txt"
 
     # The kernel backend loads wireguard.dll from the EXE directory. Bundled
     # here by `task vendor:wireguardnt` during build, together with the

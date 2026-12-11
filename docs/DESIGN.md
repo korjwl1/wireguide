@@ -5,7 +5,7 @@
 WireGuide is a **two-process** WireGuard VPN client:
 
 - **GUI process** (unprivileged) — Wails v3 + Svelte webview, system tray, config editor
-- **Helper process** (root) — wireguard-go TUN, routing, DNS, firewall, reconnect
+- **Helper process** (root) — WireGuard data plane (wireguard-go TUN by default; optional kernel backend on Windows/Linux, see [Tunnel Backends](#tunnel-backends)), routing, DNS, firewall, reconnect, automation
 
 They communicate over **JSON-RPC 2.0**. On macOS, launchd owns
 `/var/run/com.wireguide.helper.sock` (0600, installing user as owner), and
@@ -31,7 +31,7 @@ is provided. Removing only the app leaves a dormant launchd registration. See
 ┌──────────────────────────────┐     ┌──────────────────────────────┐
 │   GUI (user)                 │     │   Helper (root)              │
 │                              │     │                              │
-│  Wails v3 + Svelte           │     │  wireguard-go + wgctrl       │
+│  Wails v3 + Svelte           │     │  wireguard-go / kernel WG    │
 │  Config editor (CodeMirror)  │────▶│  TUN device (utunN)          │
 │  System tray                 │◀────│  DNS (networksetup)          │
 │  Diagnostics                 │     │  Routes (route cmd)          │
@@ -40,6 +40,11 @@ is provided. Removing only the app leaves a dormant launchd registration. See
 │                              │     │  Route monitor               │
 └──────────────────────────────┘     └──────────────────────────────┘
 ```
+
+The diagram shows macOS tools; Linux uses `ip`, nftables and
+systemd-resolved (falling back to `resolvconf`/`resolv.conf`), and Windows
+uses iphlpapi, `netsh` DNS and WFP. A third IPC client, the
+`wireguide ctl` CLI, is described under [CLI](#cli-wireguide-ctl).
 
 ## Why Two Processes?
 
@@ -63,6 +68,8 @@ type tunnelEntry struct {
     cfg         *domain.WireGuardConfig
     connectedAt time.Time
     netMgr      network.NetworkManager  // per-tunnel network state
+    // ... plus counter epoch, connect cancellation, watchdog and
+    // socket-bind monitor handles
 }
 ```
 
@@ -177,6 +184,30 @@ Only one full-tunnel (`0.0.0.0/0`) can be active at a time. `Connect()` rejects 
 | `AllStatuses()` | Returns `ConnectionStatus` for every tunnel entry |
 | `StatusFor(name)` | Returns status of a specific tunnel |
 | `AllDNSServers()` | Returns union of DNS servers from all connected tunnels |
+| `SetBackend(kind)` | Selects the data plane for later connects; live tunnels keep their engine |
+
+## Tunnel Backends
+
+`Settings.TunnelBackend` selects the data plane (`internal/tunnel/backend*.go`):
+
+- `userspace` (default, all platforms) — wireguard-go on a platform TUN
+  (utun on macOS, Wintun on Windows).
+- `kernel` — Windows: the WireGuardNT driver through the official
+  `wireguard.dll` API (`internal/wireguardnt`); Linux: the in-kernel
+  WireGuard module, configured through rtnetlink/wgctrl. macOS has none.
+
+Unknown or unsupported values fall back to userspace. `Network.SetTunnelBackend`
+changes the selection under `connectMu`; the helper also rereads the saved
+value before each connect. Connected tunnels keep their engine until they
+are disconnected. Route, DNS and firewall code is backend-agnostic: the
+`Engine` hides the kernel backend behind a small interface.
+
+A Linux kernel link outlives the helper. It is created with a random
+requested ifindex under `NLM_F_CREATE|NLM_F_EXCL`, and that index is written
+to `{dataDir}/kernel-link-intents/<name>.json` before the create request is
+sent (`kernel_link.go`). Crash recovery deletes a recorded link only when its
+index, name, kind and ownership alias still match, so a foreign device with the same name is
+never removed.
 
 ## Connection Lifecycle
 
@@ -196,15 +227,21 @@ GUI                          Helper                      OS
  │                            │   ├─ create TUN ─────────▶│ utunN
  │                            │   ├─ apply WG config      │
  │                            │   └─ bring device up      │
+ │                            │── journal: interface      │ (before 1st OS write)
  │                            │── SetMTU ────────────────▶│
  │                            │── AssignAddress ─────────▶│
  │                            │── BringUp ───────────────▶│
  │                            │── AddRoutes ─────────────▶│ 0.0.0.0/1, 128.0.0.0/1
  │                            │   └─ bypass routes ──────▶│ endpoint → gateway
+ │                            │── journal: pre-DNS        │ (routes, DNS mode)
  │                            │── SetDNS (union) ────────▶│ networksetup
- │                            │── SaveActiveState         │
+ │                            │── journal: final          │ (pre-mod DNS snapshot)
  │◀── status: connected ──────│                           │
 ```
+
+The crash journal (`SaveActiveState`, see [Crash Recovery](#crash-recovery))
+is written three times: once the engine has an interface name, again before
+DNS changes, and finally with the captured original DNS snapshot.
 
 The manager lock (`mu`) is held only for state reads/writes, never during the slow phase operations (ifconfig, route, networksetup). This keeps `Status()` / `IsConnected()` / `ActiveTunnel()` non-blocking even while a long `Connect` or `Disconnect` is in flight.
 
@@ -263,7 +300,11 @@ Controlled via the `Network.SetPinInterface` IPC method from the GUI Settings pa
 
 ### Route Monitor
 
-Equivalent to wg-quick's `monitor_daemon`. The change source is OS-specific — macOS uses the `PF_ROUTE` socket (`route -n monitor` equivalent), Linux subscribes to `NETLINK_ROUTE`, Windows registers `NotifyIpInterfaceChange`/`NotifyRouteChange2` callbacks via `iphlpapi`. All three feed the same reapply path, which:
+Equivalent to wg-quick's `monitor_daemon`. On macOS one shared
+`route -n monitor` subprocess (`monitor_darwin.go`) is multiplexed to every
+tunnel's `DarwinManager.reapply` (`reapply_darwin.go`) and to automation
+(`SubscribeNetworkChange`). Events are debounced; a dying subprocess is
+restarted a bounded number of times. The reapply path:
 
 1. Compares current gateway against cached value
 2. If changed: deletes old bypass routes, re-adds with new gateway
@@ -272,12 +313,22 @@ Equivalent to wg-quick's `monitor_daemon`. The change source is OS-specific — 
 
 **Anti-loop protection**: caches `lastGatewayV4/V6` to skip spurious RTM events. Without this, our own `route add` commands trigger reapply in a tight loop.
 
+Linux and Windows have no in-place reapply path. Upstream changes there go
+to the reconnect monitor (`internal/reconnect/network_*.go`), which rebuilds
+all tunnels: Linux wakes on RTNETLINK but fires only when the non-tunnel
+default route actually changes; Windows polls the best non-tunnel default
+route LUID at 1 Hz. macOS also feeds the reconnect monitor, by polling the
+SCDynamicStore primary interface once per second. Windows
+`NotifyRouteChange2`/`NotifyIpInterfaceChange` callbacks
+(`socketbind_windows.go`) only re-pin the outer socket binding (see
+[Loop watchdog](#loop-watchdog-and-forced-disconnect)).
+
 ## Kill Switch
 
 Per-platform backends, all driven by the same `Firewall.SetKillSwitch` IPC method:
 
 - **macOS** — `pf` rules in the `com.apple/wireguide` anchor (details below)
-- **Linux** — `nftables` table `wireguide_killswitch`, output chain `policy drop` with allow rules for loopback/tunnel/endpoint/DHCP. Input chain is strict (`policy drop`) — see [issue note](#linux-input-chain-strict)
+- **Linux** — `nftables` table `inet wireguide` (`internal/firewall/linux.go`) with `output`, `input` and `forward` chains at `policy drop`; output allows loopback, DHCP/DHCPv6, WireGuard endpoints, the tunnel interfaces and established flows, input allows loopback, the tunnel interfaces, DHCP replies and established flows; forward allows only tunnel traffic. A raw prerouting chain drops packets for tunnel addresses arriving on other interfaces, and mangle chains carry the fwmark. Replacement is one atomic `nft` batch. DNS protection uses a separate table, `inet wireguide_dns`, which startup removes if stale
 - **Windows** — WFP (Filtering Platform) provider + sublayer at weight `0xFFFF`, `ALE_AUTH_CONNECT_V4/V6` block filters plus allow exceptions for the tunnel LUID, loopback, DHCP/NDP, and the resolved peer endpoint. No `netsh advfirewall` is touched, matching the official wireguard-windows behavior
 
 ### macOS pf
@@ -311,8 +362,9 @@ This preserves the user's normal connectivity when no VPN session is wanted.
 
 Same-boot crash recovery is different: eligible desired tunnel intent restores
 the previous kill-switch blockade **before** reconnecting. An explicit saved or
-live Off vetoes stale journal intent. Health check, pin-interface and log-level
-settings load at helper startup; they affect behavior while tunnels are up.
+live Off vetoes stale journal intent. Health check, pin-interface, log-level
+and tunnel-backend settings load at helper startup; they affect behavior
+while tunnels are up (the backend only for later connects).
 
 On Windows, base and per-tunnel kill-switch filter IDs are tracked independently
 from DNS and endpoint-loop protection. Disabling the kill switch deletes only
@@ -346,6 +398,18 @@ never auto-touched. Legacy `Settings.WifiRules` (SSID-only auto-connect +
 global trusted list) is migrated once into this model by
 `Settings.EnsureAutomation`.
 
+Two exceptions keep rules from fighting the user or acting on bad input:
+
+- **Manual latch** — an explicit user connect or disconnect latches the
+  tunnel (`recordManualOverride`, `internal/helper/automation_state.go`).
+  Rules skip it until the network settles on a known identity different
+  from the one the latch was made on (SSID, else interface + gateway MAC +
+  subnets). Roam blips and unknown networks never clear a latch.
+- **Negated rules** (`is not`, `Condition.Negate`) — evaluation holds
+  (`EvalInfo.Held`, state unmanaged) while the rule's input is unknown or
+  the network fingerprint has not settled (`internal/automation/settle.go`).
+  A settle timer re-evaluates once the window passes.
+
 ### Evaluation triggers (helper-side)
 
 Rules are evaluated **entirely inside the helper** (`reevaluateAutomation`
@@ -353,17 +417,35 @@ in `internal/helper/wifi_rules.go`), so they fire whether or not a GUI is
 alive. `reevalMu` serialises evaluations. Triggers:
 
 ```
-current network context = { SSID, physical IPs, gateway MAC }
-  ├─ SSID change      → wifiMon (CoreWLAN via GUI on macOS 14+) — instant
-  ├─ network change   → macOS: the shared `route -n monitor` subscription
+current network context = { SSID, physical IPs, gateway MAC, primary iface,
+                            online, settled }
+  ├─ startup          → once, 3 s after start (skipped while SSID unknown
+  │                     unless a negated rule exists)
+  ├─ ssid-change      → wifiMon (GUI-reported on macOS) — instant
+  ├─ network-change   → macOS: the shared `route -n monitor` subscription
   │                     (SubscribeNetworkChange) — instant, ~zero added cost
-  └─ poll (30s)       → Windows/Linux fallback (no process-wide monitor yet)
+  ├─ poll (30s)       → Windows/Linux fallback (no process-wide monitor yet)
+  ├─ rules-changed    → config.json stat polled every 2 s (rulesWatchLoop);
+  │                     fires only when the automation block's hash changes
+  ├─ settled          → settle timer for held negated rules / latches
+  └─ preview-drift    → Automation.Preview finds an unsettled tracker with
+                        no timer armed (rate-limited to once per 5 s)
 
-for each tunnel with rules:
-  Evaluate(rules, ctx) → StateConnect  → doConnectHeld (unless watchdog-blocked)
+for each tunnel with rules (skipped while manually latched):
+  Evaluate(rules, ctx) → StateConnect  → automationConnect (unless watchdog-blocked)
                          StateDisconnect → disconnectAutoManaged
-                         StateUnmanaged  → leave as-is
+                         StateUnmanaged  → leave as-is (also when Held)
 ```
+
+A socket-activated helper evaluates nothing until a GUI control connection
+has been seen (`activated && !guiSeen`); a CLI probe does not count.
+Same-boot desired-tunnel restore is separate and may run without a GUI.
+Every evaluation ends with `event.automation_changed` so the GUI refreshes
+its preview. The helper logs `automation: rule connect` before a rule
+connects a tunnel and `automation: rule disconnect` when a rule tears down
+a tunnel that was actually active. A rule connect whose AllowedIPs overlap
+the local network is skipped with `event.automation_skipped`
+(`reason: lan_overlap`).
 
 The gateway MAC is read unprivileged and locale-independently:
 `route -n get default` + `arp` on macOS, `/proc/net/{route,arp}` on Linux,
@@ -374,9 +456,34 @@ The gateway MAC is read unprivileged and locale-independently:
 On macOS 14+, `CoreWLAN` requires the app to appear in **System Settings →
 Privacy → Location Services** before it can read the current SSID. The
 helper runs as a root `LaunchDaemon` (outside the app bundle) so it can't
-obtain that permission; the GUI polls SSID via `CoreWLAN` and forwards
-changes over the `Wifi.ReportSSID` IPC method (`Monitor.LastSSID` is the
-helper's authoritative current SSID).
+obtain that permission; the GUI reads the SSID and forwards it over the
+`Wifi.ReportSSID` IPC method (`Monitor.LastSSID` is the helper's
+authoritative current SSID).
+
+GUI side (`internal/gui/ssid_reporter.go`):
+
+- Source: CoreWLAN `CWEventDelegate` events; a 5 s poll if the event
+  subscription fails or its channel closes.
+- One sender goroutine (`ssidReportState.run`) sends the latest recorded
+  name, so names reach the helper in order. A sequence number drops a slow
+  read that a newer report (for example "left Wi-Fi") overtook.
+- A failed send is retried with backoff from 1 s doubling to 30 s, unless a
+  newer name replaces it.
+- Resends: if the startup read is empty, it is retried at 2/7/22 s; after a
+  Location Services grant and after a helper restart (see
+  [GUI Helper Health Monitor](#gui-helper-health-monitor)) the name is read
+  again at 0/2/5/15 s and sent even if unchanged.
+
+`internal/wifi/location_auth.go` exposes the last reported Location
+Services state (`authorized`, `denied`, `restricted`, `not_determined`,
+`disabled`, `unknown`) without a system call or prompt; only the GUI
+process reports it.
+
+Helper side (`internal/wifi/monitor.go`): the helper cannot use
+CWEventDelegate (no main run loop), so `wifi.Monitor` polls every 5 s as a
+fallback; on Linux/Windows it slows to 60 s once a D-Bus or WLAN event
+watcher is attached. On macOS a GUI report wins. If the gateway MAC has
+changed since the report, the SSID is treated as unknown.
 
 ### Authoring
 
@@ -385,21 +492,24 @@ action rows, self-entry with current-value autocomplete, drag-to-reorder,
 inline MAC/CIDR validation) or from the CLI (`wireguide ctl automation
 add/rm/rules`, and `wireguide ctl automation` for a read-only preview of
 the current decision). Both edit `Settings.Automation` in `config.json`,
-which the helper rereads on every evaluation — no restart needed.
+which the helper rereads on every evaluation; the 2 s rules watch also
+re-evaluates as soon as the saved rules change — no restart needed.
 
 ### Post-Connect Refresh
 
-After a rule connects a tunnel the helper broadcasts `event.auto_connect`;
-the GUI runs `applyFirewallSettings()` (same as a manual connect) to
-re-apply kill switch / DNS protection, and the 1 Hz `event.status`
-broadcast drives the UI state update.
+After any automation rule (SSID, subnet, gateway MAC or fallback) or a
+pending desired-tunnel restore connects a tunnel, the helper applies the
+post-connect firewall itself, so a headless connect is protected too. It
+then broadcasts `event.auto_connect`. The GUI refreshes the automation
+preview and runs `applyFirewallSettings()` (same as a manual connect); the
+`event.status` change drives the UI state update.
 
 ### Lock Ordering
 
 The helper's locks:
 
-- `reevalMu` — serialises whole Automation re-evaluations so the three
-  triggers (SSID change, network change, poll) can't drive connect/
+- `reevalMu` — serialises whole Automation re-evaluations so the
+  triggers (SSID change, network change, poll, rules watch, ...) can't drive connect/
   disconnect concurrently. Held around an evaluation, which internally
   takes the locks below.
 - `connectMu` — serializes connect/disconnect operations
@@ -416,42 +526,64 @@ its slow fsync runs outside `Manager.mu`, keeping status queries responsive.
 
 ### Sleep/Wake Detection
 
-Native suspend/wake detection per OS, with a wall-clock fallback that runs on every platform:
+Native suspend/wake detection per OS (`internal/reconnect/sleep_*.go`):
 
-1. **macOS** — `NSWorkspace.didWakeNotification` via cgo (instant)
+1. **macOS** — IOKit `IORegisterForSystemPower` on a dedicated run-loop thread (the only wake API that reaches a root LaunchDaemon; NSWorkspace notifications do not)
 2. **Linux** — `systemd-logind` `PrepareForSleep` signal over DBus (instant)
-3. **Windows** — `PowerRegisterSuspendResumeNotification` against a message-only window (instant)
-4. **Wall-clock polling** (fallback, all platforms) — 10s interval, 30s threshold; covers the case where the native signal is missing (no logind, DBus down, etc.)
+3. **Windows** — `PowerRegisterSuspendResumeNotification` with a `DEVICE_NOTIFY_CALLBACK` recipient (instant)
+4. **Wall-clock polling** — 10s interval, 30s threshold. Always runs on macOS alongside IOKit; on Linux/Windows only when the native registration fails (no logind, DBus down, restricted token)
+
+The reconnect monitor's network-change detector (see
+[Route Monitor](#route-monitor)) shares the same trigger loop: a wake or an
+upstream change reconnects all cached tunnels.
 
 ### Health Check (optional, off by default)
 
-Polls handshake age via wgctrl every 30 seconds. If no handshake for 180 seconds (`RejectAfterTime`), triggers **per-tunnel reconnect**. The monitor calls `AllStatuses()` to check each tunnel individually -- if a specific tunnel's handshake is stale, only that tunnel is disconnected and reconnected via `triggerReconnectTunnel(name)`.
+Polls handshake age via wgctrl every 30 seconds. If no handshake for 180 seconds (`RejectAfterTime`), triggers **per-tunnel reconnect**. The monitor calls `AllStatuses()` to check each tunnel individually -- if a specific tunnel's handshake is stale, only that tunnel is disconnected and reconnected.
+
+The check is skipped for 90 s after a wake and while the network detector
+reports no primary interface. Age is measured from the later of the last
+handshake and the last wake, so time asleep never counts as a dead peer.
 
 Recommended only with `PersistentKeepalive` — without it, idle tunnels exceed the threshold naturally.
 
+### Ping Health (per tunnel, optional)
+
+Independent of the global handshake check, each tunnel's metadata can
+carry `PingHealth` (`healthcheck.Config` in `<name>.meta.json`): up to five
+literal unicast targets, an interval of 10–300 s (default 30) and a failure
+threshold of 1–10 (default 3). Targets must lie inside the tunnel's
+AllowedIPs. The helper's `pingHealthLoop` (`internal/helper/ping_health.go`)
+ticks every 5 s, runs due rounds through `internal/healthcheck` (ICMP bound to
+the tunnel interface, one reply from any target suffices), and keeps running
+without a GUI. After the threshold of failed rounds, it rechecks under
+`connectMu` that the same session and settings are current, then asks the
+monitor to reconnect that tunnel if no retry is already running. A cooldown
+survives the reconnect.
+
 ### Reconnect Callback
 
-`ReconnectFunc` accepts a tunnel name parameter:
+`ReconnectFunc` accepts a cancellation context and a tunnel name:
 
 ```go
-type ReconnectFunc func(name string) error
+type ReconnectFunc func(ctx context.Context, name string) error
 ```
 
-In the helper, `reconnectFn(name)` looks up the cached config from `activeCfgs map[string]*WireGuardConfig`:
+In the helper, `reconnectFn(ctx, name)` looks up the cached config from `activeCfgs map[string]*WireGuardConfig`:
 - **name non-empty**: reconnects only that specific tunnel
-- **name empty** (legacy sleep/wake path): reconnects all cached tunnels
+- **name empty** (sleep/wake and network-change path): reconnects all cached and pending tunnels
 
 ### Reconnect Flow
 
 ```
 Health check detects stale handshake on tunnel "work"
-  → triggerReconnectTunnel("work")
+  → startReconnectTunnel("work", onlyIfIdle)
     → suspendFirewall()            # disable kill switch (old utun rules)
     → manager.DisconnectTunnel("work")
-    → reconnectFn("work")         # manager.Connect(cachedCfgs["work"])
+    → reconnectFn(ctx, "work")    # manager.Connect(cachedCfgs["work"])
     → resumeFirewall()            # re-enable with NEW utun + endpoints
 
-Wake detected (all tunnels)
+Wake or upstream network change detected (all tunnels)
   → triggerReconnect()
     → triggerReconnectTunnel("")   # reconnects all cached tunnels
 ```
@@ -477,7 +609,7 @@ On Windows, every tunnel's outer UDP sender is guarded. The native
 interface, following the [official userspace client](https://github.com/WireGuard/wireguard-windows/blob/v0.1.1/tunnel/defaultroutemonitor.go).
 No underlay or a failed bind drops sends until protection succeeds. The
 binding is applied before the first handshake and reapplied when sockets
-reopen. Route notifications and a periodic fallback retry failed bindings;
+reopen. Route/interface notifications and a 5 s fallback poll retry failed bindings;
 callbacks use a fixed pair of native trampolines across reconnects. Endpoint
 bypass routes and WFP filters remain additional protection.
 The bind serializes socket reopen with close, but close interrupts the native
@@ -554,16 +686,78 @@ what drew the low-opacity box around the icon in #45.
 
 ## Helper Version Sync
 
-GUI and helper share the same binary (`wireguide` / `wireguide --helper`). On startup, `ensureHelper` pings the helper and compares `AppVersion`:
+GUI and helper share the same binary (`wireguide` / `wireguide --helper`). On startup, `ensureHelper` (`internal/gui/helper_lifecycle.go`) pings the helper and reuses it only when all of these hold:
 
-- Match -> use existing helper
-- Mismatch -> Shutdown RPC -> `ForceReinstall` -> `installAndLoadDaemon` (bootout old, copy new binary, bootstrap)
+- `PingResponse.AppVersion` equals the GUI's version (an empty value counts as a mismatch)
+- the helper's IPC minor is not older than `ipc.ProtocolMinor`
+- the installed LaunchDaemon plist matches what this build would write (`elevate.PlistNeedsReinstall`; always false on Linux/Windows)
 
-This handles `brew upgrade` which replaces the app bundle but leaves the old helper running via KeepAlive.
+Otherwise the stale helper is stopped: `Helper.Shutdown`, then
+`Helper.ForceShutdown` (EOF counts as success), then a process kill that
+only works for a same-UID dev helper. The GUI then respawns with
+`ForceReinstall` (macOS: bootout old, copy new binary, bootstrap). If
+nothing answers on the current socket, a helper on the pre-socket-activation
+legacy path is asked to shut down first, so the installer's bootout does not
+kill a live tunnel.
+
+Only this interactive setup path may reinstall or ask for administrator
+rights. Background recovery (below) only reconnects and rejects an
+incompatible helper. launchd `KeepAlive` restarts the helper only after a
+crash, not after a clean exit or at boot. This handles `brew upgrade`,
+which replaces the app bundle while the old helper keeps running.
+
+### Helper launch on Linux and Windows
+
+`internal/elevate` spawns the helper with elevation when no compatible
+helper answers. Linux runs `pkexec` (PolicyKit dialog; polkit is required).
+Windows runs `Start-Process -Verb RunAs` through a hidden PowerShell
+(UAC), passing the socket/pipe path, data directory, the owner SID for the
+pipe ACL and, for mid-session recovery, `--restore-desired`. Neither
+platform has a socket-activated service: the GUI starts the helper, which
+exits after its idle grace period.
+
+### GUI Helper Health Monitor
+
+`startHelperHealthMonitor` runs every 5 s:
+
+1. `ipc.ProbeHelper` dials a separate transient connection, so the probe
+   never takes or re-arms the GUI control lease. On success, a Ping on the
+   control client keeps it alive.
+2. On failure, it clears the connection indicators, emits `helper`
+   (alive=false) and calls `recoverHelper` immediately, then on every
+   later tick until it succeeds.
+3. `recoverHelper` only reconnects (`reconnectHelper`, 10 s budget; on
+   macOS the dial itself lets launchd restart the helper). It never
+   installs, replaces or elevates, and refuses a helper with a different app
+   version or an older IPC minor. On success it swaps the client, resubscribes
+   events and resends the SSID.
+4. If the helper becomes reachable again without recovery (a new helper
+   behind the same socket), it also resubscribes and resends the SSID.
+5. After 10 s of continuous outage it emits one `critical_error` asking the
+   user to reopen WireGuide.
 
 ## IPC Protocol
 
 JSON-RPC 2.0 over a Unix domain socket (macOS/Linux; permissions `0600`, peer UID verified via `SO_PEERCRED`/`LOCAL_PEERCRED`) or a named pipe (Windows; the pipe's ACL is scoped to the launching user's SID and each connection's peer SID is verified — issue #20).
+
+**Versioning** (`internal/ipc/protocol.go`): `PingResponse.Version` is
+`"major.minor"`, currently `1.8`. A different major aborts the handshake;
+minors are additive. Minor history: 1 `Request.Transient`, RequestQuit/quit;
+2 `GUIAttached`; 3 `WantedTunnels`; 4 `Tunnel.Delete`; 5 tunnel backend
+selection; 6 `AutomationTunnelDecision.Blocked`; 7
+`ConnectionStatus.CounterEpoch`; 8 `ErrCodeNotConnected` (-32001) for
+disconnecting a tunnel that is not connected.
+
+`PingResponse` carries `version`, `app_version`, `pid`, `gui_attached` and
+`wanted_tunnels` (pending restore/backoff, visible to the CLI even with no
+GUI or transport up).
+
+**Transient clients**: a request with `Request.Transient` comes from a
+short-lived client and is not counted as a GUI control connection, so it
+neither cancels nor re-arms the helper's shutdown grace window and does not
+open the automation gate. `ipc.NewTransientClient` (the CLI) and
+`ipc.ProbeHelper` (the GUI health probe) set it. The server logs the close
+of such a connection at Debug.
 
 | Method | Direction | Description |
 |--------|-----------|-------------|
@@ -576,21 +770,27 @@ JSON-RPC 2.0 over a Unix domain socket (macOS/Linux; permissions `0600`, peer UI
 | `Tunnel.Connect` | GUI->Helper | Start VPN tunnel (`ConnectRequest`) |
 | `Tunnel.Disconnect` | GUI->Helper | Stop tunnel (`DisconnectRequest`, optional `TunnelName`) |
 | `Tunnel.Rename` | GUI->Helper | Rename tunnel (`RenameRequest`) — atomic update under `connectMu` |
+| `Tunnel.Delete` | GUI/CLI->Helper | Delete a saved tunnel under `connectMu` (`DeleteRequest`); see [profile and event ownership](#review-follow-up-profile-and-event-ownership-2026-10-15) |
 | `Tunnel.Status` | GUI->Helper | Connection state + stats |
 | `Tunnel.IsConnected` | GUI->Helper | Boolean connected check |
 | `Tunnel.ActiveName` | GUI->Helper | Name of first active tunnel |
 | `Tunnel.ActiveTunnels` | GUI->Helper | List all active tunnel names (`ActiveTunnelsResponse`) |
-| `Firewall.SetKillSwitch` | GUI->Helper | Enable/disable pf rules |
-| `Firewall.SetDNSProtection` | GUI->Helper | Enable/disable DNS-only pf rules |
+| `Firewall.SetKillSwitch` | GUI->Helper | Enable/disable the kill switch (pf/nftables/WFP) |
+| `Firewall.SetDNSProtection` | GUI->Helper | Enable/disable DNS-only firewall rules |
 | `Monitor.SetHealthCheck` | GUI->Helper | Toggle per-tunnel health check |
 | `Network.SetPinInterface` | GUI->Helper | Toggle `-ifscope` route pinning |
+| `Network.SetTunnelBackend` | GUI->Helper | Select `userspace`/`kernel` for later connects (`SetTunnelBackendRequest`) |
 | `Wifi.ReportSSID` | GUI->Helper | Forward current SSID from GUI (macOS 14+ Location Services workaround) |
 | `Automation.Preview` | CLI->Helper | Read-only dump of the current network context + per-tunnel rule decision (`wireguide ctl automation`) |
-| `event.status` | Helper->GUI | 1 Hz status broadcast (includes `active_tunnels` list) |
+| `event.status` | Helper->GUI | Status (includes `active_tunnels` list), checked at 1 Hz and sent only when it changed; skipped while nobody is subscribed |
 | `event.reconnect` | Helper->GUI | Reconnect state changes |
 | `event.log` | Helper->GUI | Structured log entries |
 | `event.wifi_ssid` | Helper->GUI | SSID changed (`WifiSSIDPayload{OldSSID, NewSSID}`) |
-| `event.auto_connect` | Helper->GUI | Wi-Fi rule fired and connected (`AutoConnectPayload{TunnelName}`) |
+| `event.auto_connect` | Helper->GUI | An automation rule (any condition type) or pending restore connected a tunnel (`AutoConnectPayload{TunnelName}`) |
+| `event.automation_changed` | Helper->GUI | An automation evaluation finished; the GUI refreshes its preview (empty payload) |
+| `event.automation_skipped` | Helper->GUI | A rule's connect was deferred (`AutomationSkippedPayload{TunnelName, Reason}`, e.g. `lan_overlap`) |
+| `event.forced_disconnect` | Helper->GUI | The helper tore a tunnel down on its own, e.g. loop watchdog (`ForcedDisconnectPayload{TunnelName, Reason}`) |
+| `event.recovery_warning` | Helper->GUI | OS cleanup was retained for retry; new connections stay allowed (`RecoveryWarningPayload{TunnelName, Detail}`) |
 | `event.critical_error` | Helper->GUI | A background goroutine exceeded the `goSafe` restart budget; tunnel state may not match reality. The GUI surfaces this via a banner/toast. |
 | `event.settings_changed` | Helper->GUI | Broadcast whenever a setting changes over IPC (`SettingsChangedPayload`), keeping other clients — e.g. the GUI after a `wireguide ctl set` — in sync |
 | `event.quit` | Helper->GUI | Helper asks the GUI to quit (relays `Helper.RequestQuit` from `wireguide ctl stop`) |
@@ -600,8 +800,11 @@ JSON-RPC 2.0 over a Unix domain socket (macOS/Linux; permissions `0600`, peer UI
 | Type | Used By | Notes |
 |------|---------|-------|
 | `ConnectRequest` | `Tunnel.Connect` | Contains `*WireGuardConfig` |
-| `DisconnectRequest` | `Tunnel.Disconnect` | Optional `TunnelName`; empty = disconnect first active tunnel |
+| `DisconnectRequest` | `Tunnel.Disconnect` | Optional `TunnelName`; empty = disconnect every active and cached tunnel and withdraw pending restores (all are latched as manual Off) |
 | `RenameRequest` | `Tunnel.Rename` | `OldName`, `NewName` |
+| `DeleteRequest` | `Tunnel.Delete` | `TunnelName`, `Disconnect` (CLI: tear down first instead of rejecting an active tunnel) |
+| `PingResponse` | `Helper.Ping` | `Version`, `AppVersion`, `PID`, `GUIAttached`, `WantedTunnels` |
+| `SetTunnelBackendRequest` | `Network.SetTunnelBackend` | `Backend string` |
 | `ActiveTunnelsResponse` | `Tunnel.ActiveTunnels` | `Names []string` |
 | `SetPinInterfaceRequest` | `Network.SetPinInterface` | `Enabled bool` |
 | `SetHealthCheckRequest` | `Monitor.SetHealthCheck` | `Enabled bool` |
@@ -610,6 +813,10 @@ JSON-RPC 2.0 over a Unix domain socket (macOS/Linux; permissions `0600`, peer UI
 | `ReportSSIDRequest` | `Wifi.ReportSSID` | `SSID string` |
 | `WifiSSIDPayload` | `event.wifi_ssid` | `OldSSID`, `NewSSID` |
 | `AutoConnectPayload` | `event.auto_connect` | `TunnelName string` |
+| `AutomationSkippedPayload` | `event.automation_skipped` | `TunnelName`, `Reason` |
+| `ForcedDisconnectPayload` | `event.forced_disconnect` | `TunnelName`, `Reason` |
+| `RecoveryWarningPayload` | `event.recovery_warning` | `TunnelName`, `Detail` |
+| `AutomationPreviewResponse` | `Automation.Preview` | Network context, `Settled`/`SettleRemainingSec`, per-tunnel `AutomationTunnelDecision` (`Held`, `Latched`, `Blocked`, evaluated rule) |
 
 ## Error Handling
 
@@ -627,18 +834,33 @@ Frontend can type-assert `ErrorKind` to show different UI for "already connected
 
 ### Crash Recovery
 
-Active tunnel state is persisted to `{dataDir}/active-tunnel.json` after all connect phases succeed. On helper restart:
+Two separate files survive a helper crash:
 
-1. Load state file
-2. Restore routing state (table/fwmark)
-3. Restore DNS from pre-modification snapshot (or reset to DHCP defaults)
-4. Remove stale routes
-5. Flush firewall anchors
-6. Clear state file
+- **Per-tunnel crash journals** — `{dataDir}/tunnel-states/<name>.json`
+  (`ActiveTunnelState`, `internal/tunnel/recovery.go`), written atomically
+  with mode 0600. `connectPhases` writes the journal before the first
+  network change (interface, table/fwmark, kernel ifindex), again before DNS
+  changes (DNS mode, endpoint routes), and once more after DNS with the
+  original per-service DNS/search snapshot. A legacy
+  `{dataDir}/active-tunnel.json` is still read when no per-tunnel journal
+  exists, and is deleted after recovery.
+- **Desired intent** — `{dataDir}/desired-tunnels.json`
+  (`internal/helper/desired_store.go`): wanted tunnels, kill-switch/DNS
+  protection intent and watchdog blocks. It is restored only when it was
+  written during the current boot (see
+  [Lifecycle](#lifecycle-applied-at-connect-time-not-at-boot)).
+
+On helper start, `RecoverFromCrash`:
+
+1. Resolves Linux kernel-link intents (`kernel-link-intents/`), deleting only links that are still provably ours
+2. Sweeps stale split-DNS resolver keys, whether or not a journal exists
+3. For each journal, with a fresh platform manager: removes split DNS, restores routing state (table/fwmark) and endpoint routes, restores DNS from the pre-modification snapshot (falling back to a DHCP reset only for global-DNS tunnels), removes stale routes and the stale UAPI socket
+4. Cleans firewall rules through the helper's own firewall instance
+5. Clears only the journals whose recovery fully succeeded; failed ones stay for the next start
 
 ### Panic Recovery
 
-All background goroutines wrapped in `goSafe()` — recovers panics, logs stack trace, restarts up to 5 times with 1s backoff. IPC connection handlers individually wrapped to prevent one bad RPC from crashing the helper.
+All background goroutines wrapped in `goSafe()` (`internal/helper/background.go`) — recovers panics, logs stack trace, restarts up to 5 times after a 0.5–1.5 s jittered delay, then broadcasts `event.critical_error`. IPC connection handlers individually wrapped to prevent one bad RPC from crashing the helper.
 
 ## Update Flow
 
@@ -647,7 +869,7 @@ All background goroutines wrapped in `goSafe()` — recovers panics, logs stack 
 | Homebrew | `brew upgrade --cask --greedy wireguide` (GUI triggers; `HOMEBREW_NO_AUTO_UPDATE=1` since the checker already knows the target version) |
 | macOS zip (bundle in a user-writable folder) | Download → verify → extract with `ditto` next to the running bundle → check bundle id / version / `codesign --verify` → rename-swap (rollback on failure) → relaunch |
 | Windows NSIS install (`uninstall.exe` beside `wireguide.exe`) | Download → verify → run the installer elevated and silent (`/S /D=<install dir>`) via a hidden PowerShell waiter that relaunches the app non-elevated |
-| Linux `.deb`, portable / dev binaries, translocated or read-only bundles | Opens GitHub Releases page in browser |
+| Linux `.deb`/`.rpm` (package manager owns the files), portable / dev binaries, translocated or read-only bundles | Opens GitHub Releases page in browser |
 
 Direct-download updates go through `update.Apply`: the release is re-fetched in
 the backend (the frontend only supplies the version the user approved), the
@@ -670,6 +892,95 @@ and a Homebrew 6 `untrusted tap` failure triggers `brew trust` + one retry.
 
 Homebrew cask `uninstall` block only quits the app (no sudo). Helper cleanup is in `zap` (full removal only). This allows `brew upgrade` without sudo.
 
+## Storage Layout
+
+`storage.GetPaths` (`internal/storage/paths.go`) picks per-OS directories:
+
+| | User config (`ConfigDir`) | Logs (`LogsDir`) | Helper data (`DataDir`) |
+|---|---|---|---|
+| macOS | `~/Library/Application Support/wireguide` | `~/Library/Logs/wireguide` | `/Library/Application Support/wireguide` |
+| Linux | `$XDG_CONFIG_HOME/wireguide` (default `~/.config`) | `$XDG_DATA_HOME/wireguide/logs` | `/var/lib/wireguide` |
+| Windows | `%APPDATA%\wireguide` | `%APPDATA%\wireguide\logs` | `%PROGRAMDATA%\wireguide` |
+
+User directories are created 0700. `ConfigDir` holds `config.json`
+(settings and automation rules), `history.json` and `update.json`;
+`ConfigDir/tunnels/` holds `<name>.conf` (0600) with a `<name>.meta.json`
+sidecar (for example `PingHealth`), guarded across processes by
+`.imports.lock`. The root helper reads the invoking user's `config.json` and
+tunnels directly. `DataDir` holds the helper's crash journals, kernel-link
+intents and `desired-tunnels.json`.
+
+`TunnelStore.Addresses` (`storage/tunnel_addresses.go`) caches each saved
+tunnel's `[Interface] Address` list and reparses a file only when its
+identity, modification time, size or mode changes. It backs the editor's
+duplicate-Address lint and the address-conflict check.
+
+## Logging
+
+The helper's broadcast handler and the GUI's log handler share
+`logfmt.AppendAttr`, which renders slog attributes (groups flattened to
+dotted keys) into the flat lines of the log viewer. Helper records arrive as
+`event.log`; GUI records are emitted to the viewer directly (buffered until
+Wails is bound) and also written to stderr.
+
+wireguard-go lines from userspace engines go through a per-engine limiter
+(`internal/tunnel/wglog.go`). Each line carries `component=wireguard-go` and
+`iface=<name>`. Identical lines (same format key; UAPI errors by text,
+per-peer lines by peer) within 60 s of the last written one are counted, not
+formatted. The count rides on the next written line, or a flush writes it as
+`suppressed_repeats=N`. One timer serves all keys, and close flushes
+everything.
+
+Helper log files (`internal/logrotate`):
+
+- **macOS** — `/var/log/wireguide-helper.log`, rotated in-process at 10 MiB
+  with 5 numbered siblings, mode 0640. launchd's raw stdout/stderr capture
+  (`/var/log/wireguide-helper.stderr.log`) is not rotated but is tightened to 0640.
+- **Windows** — `<DataDir>\helper-stderr.log` (rotated the same way) plus a
+  raw panic log, only when `WIREGUIDE_HELPER_STDERR=1`.
+- **Linux** — stderr only.
+
+## Diagnostics
+
+`internal/diag` runs in the unprivileged process (GUI or CLI) unless noted:
+
+- **Conflicts** — `CheckConflicts` scans existing WireGuard-like interfaces
+  (WireGuide, Tailscale, WireGuard, unknown) for overlapping AllowedIPs and
+  merges IPv4/IPv6 duplicates. `AddressConflicts` and `ActiveAddresses`
+  report active WireGuide tunnels sharing an interface Address
+  (`Owner: "address"`). `TunnelService.CheckConflicts` combines both; a
+  failed scan never blocks a connect.
+- **DNS leak test** — resolves a random `.invalid` name through every
+  configured system resolver in parallel and flags non-tunnel resolvers that
+  answer. Split-DNS tunnels add per-domain `DomainCheck` results: `registered`
+  (a tunnel resolver owns the domain), `other`, `mdns` or `absent`.
+- **Resolve** — resolves one name with the system resolver. On macOS it also
+  reports which resolver and `MatchDomain` the system routes the name to.
+  Failures carry an `ErrorCode`: `invalid_name`, `not_found`, `timeout` or
+  `lookup_failed`.
+- **Routes** — `GetRoutingTable` for the OS routing table.
+- **Ping** — `PingEndpoint` with a 15 s bound. The helper also uses it for
+  the latency shown in status.
+
+**Tray connect hand-off**: the tray runs the same conflict check as the
+window (`internal/gui/tray.go`). It cannot show the warning dialog, so with
+conflicts it shows the window and emits `connect_request`. `App.svelte` then
+runs its normal connect flow, which re-checks and opens the conflict dialog
+unless one is already open for another request. Without conflicts the tray
+connects directly.
+
+## CLI (`wireguide ctl`)
+
+`wireguide ctl …` (`internal/cli`) is a third IPC client, like `tailscale`
+alongside `tailscaled`. It talks to the already-elevated helper with a
+transient client, so it needs no per-command sudo and never acts as the
+GUI's control connection. Commands cover app start/stop (`stop` relays
+`Helper.RequestQuit` → `event.quit`), status/list, connect/disconnect,
+import/rename/delete, automation rules and preview, settings (`set
+killswitch|dns-protection|healthcheck|pin-interface|loglevel`, broadcast as
+`event.settings_changed`), `dnsleak`, `routes` and `install-skills` for
+coding agents.
+
 ## Design Decisions
 
 ### Why wireguard-go instead of NetworkExtension?
@@ -677,12 +988,12 @@ Homebrew cask `uninstall` block only quits the app (no sudo). Helper cleanup is 
 | | wireguard-go | NetworkExtension |
 |---|---|---|
 | Platforms | macOS, Windows, Linux | Apple only |
-| Kill switch | Full control (pf/nftables) | Limited (on-demand rules) |
+| Kill switch | Full control (pf/nftables/WFP) | Limited (on-demand rules) |
 | Sleep/wake | Custom handler | Commented out in Passepartout |
 | App Store | Not possible | Required |
 | Root required | Yes (TUN device) | No (sandboxed) |
 
-WireGuide chose wireguard-go for cross-platform support and full control over networking. The tradeoff is requiring root and not being distributable via App Store.
+WireGuide chose wireguard-go for cross-platform support and full control over networking. The tradeoff is requiring root and not being distributable via App Store. The optional kernel backends (WireGuardNT, the Linux module) keep the same helper, firewall and routing model; only the data plane changes.
 
 ### Why Go + Wails instead of Swift/Electron?
 

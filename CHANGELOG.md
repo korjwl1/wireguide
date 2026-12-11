@@ -2,6 +2,29 @@
 
 All notable changes to WireGuide will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Shared Address warning (#79, #86)** - connecting a tunnel whose interface `Address` an active tunnel already uses asks first. The window offers to disconnect the other tunnel, a tray connect hands the request to that dialog, and `wireguide ctl connect` prints a warning. The editor notes a shared `Address` when you save a change to it.
+- **Split-DNS leak test rows (#80, #87)** - split-DNS tunnels get a per-domain check: registered with the tunnel's resolver, answered by another resolver, handled by mDNS, or not registered. "Try a name" shows which resolver a name is routed to and what it answered.
+- **Precise Location Services state on macOS (#81, #88)** - the Wi-Fi permission banner and the automation status line tell denied, restricted, not yet asked and Location Services off apart. Granting permission while the app runs sends the Wi-Fi name to the helper without a restart.
+- **Spanish (#77)** - full UI translation.
+
+### Changed
+- **wireguard-go warnings are rate-limited (#82, #89)** - an identical warning is written once per 60 seconds per tunnel, and the next line reports how many were held back (`suppressed_repeats=N`).
+- **macOS helper logs are root-only (#89)** - `/var/log/wireguide-helper.log` and `/var/log/wireguide-helper.stderr.log` are mode 0640; read them with `sudo`.
+- **Dependencies (#85)** - Go 1.26.12 (fixes reachable standard-library advisories), `golang.org/x/*`, Svelte, Vite and CodeMirror; Node.js 26.15.0 for builds.
+- **Windows installer** - ships the Wintun license (`wintun-LICENSE.txt`) next to `wintun.dll`, as it already did for WireGuardNT (#98).
+
+### Fixed
+- **Wi-Fi name after a helper restart (#88)** - the GUI re-sends the current Wi-Fi name when the helper comes back, retries failed sends, and never lets an older read overwrite a newer one.
+- **Missing translations (#90)** - fall back to English instead of showing the raw key.
+- **Log noise** - the GUI log no longer records `ipc client: Close() called` every 5 seconds (#95), and the helper now logs `automation: rule disconnect` when a rule turns a tunnel off (#98).
+
+### Verification
+- So far: CI on Windows, macOS and Linux amd64/arm64 for every merged change. On macOS 26.3.1, the real app was tested with unroutable test tunnels: shared-Address warning (CLI, editor, tray hand-off), split-DNS resolver registration and leak-test rows, "Try a name", wireguard-go warning suppression, and helper restart recovery.
+- Pending before release: the Wi-Fi name and Location Services path on a Mac with active Wi-Fi (#97).
+
 ## [0.7.0] - 2026-11-13
 
 ### Added

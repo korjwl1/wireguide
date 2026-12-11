@@ -21,7 +21,9 @@ import (
 //  4. Bring interface up
 //  5. Install routes (incl. endpoint bypass for every peer)
 //  6. Apply explicitly configured DNS (failure rolls back)
-//  7. Persist crash-recovery state (only after everything else succeeds)
+//  7. Finalize the crash-recovery journal. It is first written before the
+//     first OS change and updated before DNS changes, so a crash at any
+//     point leaves enough state to undo what was applied.
 //
 // Note: Pre/PostUp/Down script execution was removed as a security hardening
 // measure. The config parser still accepts these fields so existing configs

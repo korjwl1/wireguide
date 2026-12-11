@@ -79,17 +79,22 @@ are NOT triggered by a tunnel:
    regains focus after 4+ hours of idle. The request carries no
    identifying payload beyond the standard HTTP user-agent and
    what GitHub's public API logs by default (caller IP). Users can
-   disable this entirely in Settings (`auto-update check` toggle);
-   when disabled, no scheduled HTTP request fires.
-2. **Manual update**. When the user clicks "Check now" or "Update"
+   disable this entirely in Settings ("Check for updates
+   automatically"); when disabled, no scheduled HTTP request fires.
+   A failed check retries after 5-7 minutes, then every 25-30
+   minutes.
+2. **Manual update**. When the user clicks "Check for updates" or "Update"
    in the Updates UI, the application fetches the release feed and,
    for "Update", downloads the new installer / .app bundle directly
    from `github.com/korjwl1/wireguide/releases/...`. Both are
    user-initiated.
 
-No third-party domains beyond `api.github.com` and
-`github.com/korjwl1/wireguide` are contacted by the application
-itself.
+No third-party domains beyond `api.github.com`,
+`github.com/korjwl1/wireguide` and the GitHub hosts that release
+downloads redirect to (`objects.githubusercontent.com`,
+`release-assets.githubusercontent.com`, `codeload.github.com`) are
+contacted by the application itself. Redirects to any other host are
+refused.
 
 ## Signing requests are accepted only from
 
@@ -113,12 +118,16 @@ branch. To reproduce locally:
 
 ```sh
 git checkout v<version>
-wails3 task windows:package ARCH=amd64   # or arm64
+wails3 task windows:package ARCH=amd64 SIGN_PUBKEY=<UPDATE_SIGNING_PUBKEY>   # or arm64
 ```
 
-The resulting `.exe` SHA-256 will differ from the published binary
-only by the Authenticode signature appended at the end; strip the
-signature (`signtool remove`) to compare against the local build.
+Use the `UPDATE_SIGNING_PUBKEY` value from `.github/workflows/release.yml`
+and the toolchain the release used: Go from `go.mod`, Node from
+`.nvmrc`, wails3 v3.1.0 and task v3.55.0. The public key is linked into
+the binary, so a build without it differs from the published one (and
+refuses auto-updates). The published binary also carries the
+Authenticode signature appended at the end; strip it
+(`signtool remove`) before comparing against the local build.
 
 ## Vulnerability reports
 
@@ -133,14 +142,19 @@ vulnerabilities.
 ## License compatibility
 
 WireGuide is MIT-licensed. No commercial dual-licensing or proprietary
-components. The project ships only its own source, the `wireguard-go`
-userspace WireGuard implementation (MIT), and `wintun.dll` (Apache 2.0)
-as a vendored binary fetched and SHA-256 verified at build time.
+components. Besides its own source and third-party Go/npm dependencies
+under their own licenses, the Windows installer ships two vendored
+binaries from WireGuard LLC, each fetched and SHA-256 verified at
+build time and distributed under WireGuard LLC's Prebuilt Binaries
+License: `wintun.dll` (license shipped as `wintun-LICENSE.txt`) and
+the WireGuardNT `wireguard.dll` (`wireguard-nt-LICENSE.txt`).
 
 ## Attribution
 
-Per SignPath Foundation requirements, the project README and release
-notes display the line:
+Per SignPath Foundation requirements, the project README displays the
+line below. Release notes will carry it once SignPath signing is
+active; until then they state that Windows signing depends on SignPath
+availability.
 
 > Free code signing provided by SignPath.io, certificate by SignPath
 > Foundation.

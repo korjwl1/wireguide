@@ -26,7 +26,9 @@ cd frontend && npm ci && cd ..
 # Development mode (hot reload)
 task dev
 
-# Production build
+# Production-tagged build. Without SIGN_PUBKEY it logs
+# "PRODUCTION BUILD WITHOUT SIGNING KEY" and refuses auto-updates;
+# use `task dev` for day-to-day work.
 task build
 ```
 
@@ -49,13 +51,16 @@ go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -clean=t
 ### Project Structure
 
 - `internal/helper/` — Privileged daemon (runs as root), Automation evaluation
+- `internal/automation/` — Automation rule model, evaluation and settle window
 - `internal/domain/` — Shared configuration/status types; no GUI or OS implementation dependencies
 - `internal/tunnel/` — WireGuard engine and connection phases
 - `internal/gui/` — Wails app, tray, event bridge
 - `internal/app/` — GUI-side services bound to the frontend
 - `internal/network/` — Platform-specific network config
 - `internal/firewall/` — Kill switch (macOS `pf` / Linux `nftables` / Windows WFP)
-- `internal/wifi/` — Automation rule model, network fingerprinting
+- `internal/wifi/` — Wi-Fi SSID, gateway and route detection; macOS Location Services state
+- `internal/config/` — WireGuard `.conf` parser, validator and editor lint
+- `internal/diag/` — Route/Address conflict checks, DNS leak test, name resolution, ping
 - `internal/ipc/` — JSON-RPC 2.0 transport (Unix socket / named pipe)
 - `internal/cli/` — `wireguide ctl` command-line interface
 - `internal/update/` — Update checker and Ed25519 release verification
@@ -63,6 +68,11 @@ go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -clean=t
 - `internal/atomicfile/` — Shared file snapshot replacement; callers own directories and locks
 - `internal/reconnect/`, `internal/healthcheck/` — Reconnect coordination and bounded tunnel probes
 - `internal/guiinstance/` — Single GUI instance and activation transport
+- `internal/elevate/`, `internal/launchd/` — Helper installation, elevation and launchd socket activation
+- `internal/logrotate/`, `internal/logfmt/` — Helper log files and log-line formatting
+- `internal/wireguardnt/` — Windows WireGuardNT kernel backend
+- `internal/autostart/`, `internal/sysexec/`, `internal/version/` — Launch at login, platform process spawning, build identity
+- `tools/updatesign/` — Release signing key and `SHA256SUMS` signature tool
 - `frontend/` — Svelte UI
 
 ### Package boundaries
@@ -89,11 +99,40 @@ and event subscription ownership live in `frontend/src/lib`; persistent shared
 state lives in `frontend/src/stores`. Register listeners before awaiting startup
 RPCs and release listeners, timers and observers on component teardown.
 
+### Translations
+
+UI strings live in `frontend/src/i18n/{en,ko,ja,zh,es}.json`. Add every new key
+to all five files with the same `{placeholders}`; `npm test`
+(`locales.test.js`) fails otherwise. A key missing at runtime falls back to
+English.
+
+### Opt-in tests
+
+Live and privileged tests are skipped unless an environment variable opts in:
+
+- `WIREGUIDE_TEST_MACOS_READONLY=1` — read-only macOS checks against the live
+  system (`scutil --dns` parsing, DNS checkpoint ordering)
+- `WIREGUIDE_TEST_MACOS_LIVE=1` — native macOS integration; needs root
+- `WIREGUIDE_TEST_NFT=1` — Linux nftables kill switch; run it inside a separate
+  network namespace (`sudo unshare --net`), as CI does
+- `WIREGUIDE_TEST_APP_ICON=1` — native connection icon and webview checks
+- `WIREGUIDE_TEST_TRAY=1`, `WIREGUIDE_TEST_LAUNCHD=1`, `WIREGUIDE_TEST_BTM=1` —
+  macOS tray, per-user launchd socket activation and ServiceManagement probes,
+  in a logged-in session
+- `WIREGUIDE_TEST_ICMP=1` — real ICMP socket for the health check
+- `WIREGUIDE_TEST_WINDOWS_CONFIG=<file.conf>` — live Windows tunnel, elevated
+
+Grep for `WIREGUIDE_TEST_` to see the exact preconditions of each test.
+
 ## Pull Requests
 
 1. Fork the repo and create a branch from `main`
 2. Make your changes
-3. Run frontend `npm test` and `npm run build`, then `go vet ./...` and `go test -race ./...` (Windows CI runs without `-race`)
+3. In `frontend/` run `npm ci`, `npm audit --audit-level=high`, `npm test` and
+   `npm run build`. Then run `gofmt -l .` (must print nothing), `go vet ./...`,
+   `go test -race ./...` (Windows CI runs without `-race`) and
+   `go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...`. If a bound Go API
+   changed, regenerate the bindings as above and commit them
 4. Open a PR with a clear description of what and why
 
 Keep PRs focused — one fix or feature per PR.
@@ -105,8 +144,8 @@ Found a bug? Have a feature idea? Open an issue using the templates provided.
 ## Code Style
 
 - Follow existing patterns in the codebase
-- `go vet` and `go build` must pass with no errors
+- `gofmt`, `go vet` and `go build` must pass with no errors
 - Frontend: follow existing Svelte conventions
 - Keep comments about contracts, lock ownership and platform constraints; remove obsolete implementation histories
 - Bound external input before allocating it; use `atomicfile.WriteFile` for complete private file snapshots
-- For security reviews, run `govulncheck ./...` with the project's actual Go toolchain and `npm audit --omit=dev`
+- For security reviews, run `govulncheck ./...` with the project's actual Go toolchain on each platform (it only follows code built for the current `GOOS`) and `npm audit --audit-level=high`, which is what CI gates on
