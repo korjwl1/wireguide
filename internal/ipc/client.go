@@ -152,8 +152,14 @@ func (c *Client) Address() string { return c.addr }
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		// Log caller so we can tell WHY a client was closed — shutdown,
-		// health-monitor swap, or something unexpected.
-		slog.Info("ipc client: Close() called", "addr", c.addr)
+		// health-monitor swap, or something unexpected. Transient clients
+		// (ProbeHelper, every health tick) close routinely, so they log
+		// at Debug and do not flood the GUI log view.
+		level := slog.LevelInfo
+		if c.transient {
+			level = slog.LevelDebug
+		}
+		slog.Log(context.Background(), level, "ipc client: Close() called", "addr", c.addr)
 		close(c.closed)
 		if c.controlConn != nil {
 			c.controlConn.Close()
