@@ -4,6 +4,7 @@ import ko from './ko.json';
 import ja from './ja.json';
 import zh from './zh.json';
 import es from './es.json';
+import { translate } from './translate.js';
 
 const translations = { en, ko, ja, zh, es };
 
@@ -28,27 +29,13 @@ export function getLanguage() {
   return get(locale);
 }
 
-function translate(lang, key, params = {}) {
-  const keys = key.split('.');
-  let value = translations[lang] || translations.en;
-  for (const k of keys) {
-    if (value && typeof value === 'object') {
-      value = value[k];
-    } else {
-      return key;
-    }
-  }
-  if (typeof value !== 'string') return key;
-  return value.replace(/\{(\w+)\}/g, (_, name) => params[name] ?? `{${name}}`);
-}
-
 // `t` is a Svelte derived store that yields a translator function bound
 // to the current locale. Components use it as `$t('some.key')` inside
 // templates — the `$` auto-subscribes, and because the store emits a new
 // closure whenever the locale changes, every `$t(...)` call re-evaluates
 // automatically. This is the idiomatic Svelte i18n pattern (same as
 // `svelte-i18n`), conceptually equivalent to Swift's `L.tr("key")`.
-export const t = derived(locale, ($locale) => (key, params) => translate($locale, key, params));
+export const t = derived(locale, ($locale) => (key, params) => translate(translations, $locale, key, params));
 
 // Initialize with detected language
 locale.set(detectLanguage());
