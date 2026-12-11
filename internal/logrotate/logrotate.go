@@ -15,6 +15,16 @@ import (
 // data. On macOS /var/log files get group wheel, so only root reads them.
 const fileMode os.FileMode = 0o640
 
+// Restrict tightens an existing log file that this package does not write,
+// such as launchd's capture of the helper's stderr or the opt-in raw stderr
+// file, to the same 0640 mode. Those files can hold panic stacks. A missing
+// file is left alone; Windows is skipped, where the mode means little.
+func Restrict(path string) {
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(path, fileMode)
+	}
+}
+
 // Writer is an io.WriteCloser that appends to Path and rotates by size:
 // Path -> Path.1 -> ... -> Path.<MaxFiles>; the oldest is dropped. Rotation
 // happens in-process so no external signal is needed.

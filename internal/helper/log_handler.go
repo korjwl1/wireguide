@@ -39,8 +39,13 @@ func openHelperLog(dataDir string) io.Writer {
 	if path == "" {
 		return nil
 	}
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	case "darwin":
+		// launchd creates its stderr capture 0644 and the plist keeps the
+		// default umask; it can hold panic stacks, so match the helper log.
+		logrotate.Restrict(logrotate.HelperStderrPath)
 	}
 	w, err := logrotate.Open(path, logrotate.HelperLogMaxBytes, logrotate.HelperLogMaxFiles)
 	if err != nil {

@@ -109,3 +109,25 @@ func TestOpenTightensExistingLogModes(t *testing.T) {
 		}
 	}
 }
+
+func TestRestrictTightensExistingFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are not meaningful on Windows")
+	}
+	p := filepath.Join(t.TempDir(), "stderr.log")
+	Restrict(p) // missing file: no-op, no file created
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("Restrict created a missing file: %v", err)
+	}
+	if err := os.WriteFile(p, []byte("panic\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	Restrict(p)
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode = %v, want 0640", fi.Mode().Perm())
+	}
+}
