@@ -70,22 +70,25 @@ int cwLocationAuthorizationStatus(void) {
     return atomic_load(&gLocStatus);
 }
 
+// cwCurrentSSID and cwInterfaceName return a strdup'd copy (the caller
+// frees it) or NULL. The copy is made inside the pool, before the
+// autoreleased NSString it comes from is released.
 const char* cwCurrentSSID(void) {
-    CWWiFiClient *client = [CWWiFiClient sharedWiFiClient];
-    CWInterface *iface = [client interface];
-    if (!iface) return NULL;
-    NSString *ssid = [iface ssid];
-    if (!ssid || ssid.length == 0) return NULL;
-    return strdup([ssid UTF8String]);
+    @autoreleasepool {
+        CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interface];
+        NSString *ssid = iface ? [iface ssid] : nil;
+        if (!ssid || ssid.length == 0) return NULL;
+        return strdup([ssid UTF8String]);
+    }
 }
 
 const char* cwInterfaceName(void) {
-    CWWiFiClient *client = [CWWiFiClient sharedWiFiClient];
-    CWInterface *iface = [client interface];
-    if (!iface) return NULL;
-    NSString *name = [iface interfaceName];
-    if (!name || name.length == 0) return NULL;
-    return strdup([name UTF8String]);
+    @autoreleasepool {
+        CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interface];
+        NSString *name = iface ? [iface interfaceName] : nil;
+        if (!name || name.length == 0) return NULL;
+        return strdup([name UTF8String]);
+    }
 }
 
 // ---------- Event-driven SSID monitor ----------
