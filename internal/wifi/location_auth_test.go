@@ -15,25 +15,25 @@ func TestMapLocationAuthStatus(t *testing.T) {
 	}
 }
 
-func TestLocationAuthorizationUsesStub(t *testing.T) {
-	old := locationAuthRawFn
-	defer func() { locationAuthRawFn = old }()
-	locationAuthRawFn = func() int { return 2 }
-	if got := LocationAuthorization(); got != LocationDenied {
-		t.Fatalf("got %q", got)
+func TestLocationAuthorizationReportsLastNotedStatus(t *testing.T) {
+	resetLocationGrant(t)
+	defer resetLocationGrant(t)
+
+	if got := LocationAuthorization(); got != LocationUnknown {
+		t.Fatalf("before the first report: got %q, want %q", got, LocationUnknown)
 	}
-	locationAuthRawFn = func() int { return -2 }
-	if got := LocationAuthorization(); got != LocationDisabled {
-		t.Fatalf("got %q", got)
+	for raw, want := range map[int]string{2: LocationDenied, locationRawDisabled: LocationDisabled, 3: LocationAuthorized} {
+		noteLocationAuthStatus(raw)
+		if got := LocationAuthorization(); got != want {
+			t.Fatalf("after %d: got %q, want %q", raw, got, want)
+		}
 	}
 }
 
 // resetLocationGrant puts the grant tracker back to its launch state.
 func resetLocationGrant(t *testing.T) {
 	t.Helper()
-	locationAuthMu.Lock()
-	locationAuthLast = locationRawUnreported
-	locationAuthMu.Unlock()
+	locationAuthLast.Store(locationRawUnreported)
 	select {
 	case <-locationGranted:
 	default:
