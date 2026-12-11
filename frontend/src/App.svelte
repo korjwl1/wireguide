@@ -544,7 +544,9 @@
           notes.push(rulesNote(await TunnelService.RenameTunnel(originalName, saveName)));
         }
         try {
-          await TunnelService.UpdateConfig(saveName, saveContent);
+          // Returns the shared-Address note only when the edit changed the
+          // Address; otherwise the editor's lint is the reminder.
+          notes.push(warningText(await TunnelService.UpdateConfig(saveName, saveContent), $t));
         } catch (err) {
           // UpdateConfig failed AFTER the rename succeeded. Roll
           // the rename back so the file system matches the user's
@@ -566,11 +568,6 @@
         }
       }
       showEditor = false;
-      if (!isNew) {
-        try {
-          notes.push(warningText(await TunnelService.LintConfig(saveName, saveContent), $t));
-        } catch (_) { /* advisory only */ }
-      }
       await refreshTunnels(TunnelService);
     } catch (err) {
       editorErrors = [errText(err)];

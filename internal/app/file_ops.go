@@ -8,6 +8,7 @@ import (
 
 	"github.com/korjwl1/wireguide/internal/atomicfile"
 	"github.com/korjwl1/wireguide/internal/config"
+	"github.com/korjwl1/wireguide/internal/domain"
 )
 
 // ImportConfig parses, validates, and saves a tunnel config under the given
@@ -125,27 +126,57 @@ func (s *TunnelService) GetConfigText(name string) (string, error) {
 }
 
 // UpdateConfig parses, validates, and overwrites an existing tunnel's config.
-// Rejects edits of the connected tunnel.
-func (s *TunnelService) UpdateConfig(name, content string) error {
+// Rejects edits of the connected tunnel. Like ImportConfig it returns the
+// duplicate-Address diagnostics for the saved config, but only when the
+// edit changed the set of interface Address IPs: re-saving a tunnel whose
+// Address other tunnels already share (a provider bundle) after editing,
+// say, its DNS must not repeat the note on every save. The editor's lint
+// and the connect-time conflict check keep reporting it.
+func (s *TunnelService) UpdateConfig(name, content string) ([]config.Diagnostic, error) {
 	// Pending reconnects count as active intent too; editing their config
 	// would leave the helper's cached version out of sync with disk.
 	active, err := s.isActiveTunnel(name)
 	if err != nil {
-		return fmt.Errorf("cannot verify tunnel state: %w", err)
+		return nil, fmt.Errorf("cannot verify tunnel state: %w", err)
 	}
 	if active {
-		return fmt.Errorf("cannot edit connected tunnel %q — disconnect first", name)
+		return nil, fmt.Errorf("cannot edit connected tunnel %q — disconnect first", name)
 	}
 	cfg, err := config.Parse(content)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	result := config.Validate(cfg)
 	if !result.IsValid() {
-		return fmt.Errorf("validation failed: %s", strings.Join(result.ErrorMessages(), "; "))
+		return nil, fmt.Errorf("validation failed: %s", strings.Join(result.ErrorMessages(), "; "))
 	}
 	cfg.Name = name
-	return s.tunnelStore.Save(cfg)
+	saved, loadErr := s.tunnelStore.Load(name)
+	if err := s.tunnelStore.Save(cfg); err != nil {
+		return nil, err
+	}
+	if loadErr == nil && sameAddressIPs(saved.Interface.Address, cfg.Interface.Address) {
+		return nil, nil
+	}
+	// Non-blocking, as for imports: the save has already succeeded.
+	return safeLint(config.DuplicateAddressDiagnostics, cfg, s.otherTunnelAddresses(name)), nil
+}
+
+// sameAddressIPs reports whether a and b name the same set of interface
+// Address IPs (prefix length, order and repeats ignored), i.e. whether the
+// duplicate-Address check would see the same input.
+func sameAddressIPs(a, b []string) bool {
+	return addressIPsIn(a, b) && addressIPsIn(b, a)
+}
+
+// addressIPsIn reports whether every valid IP of a also appears in b.
+func addressIPsIn(a, b []string) bool {
+	for _, s := range a {
+		if _, ok := domain.AddressIP(s); ok && len(domain.SharedAddresses([]string{s}, b)) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // ExportConfig returns the serialized text for display in the export dialog.

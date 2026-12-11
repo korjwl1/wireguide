@@ -218,3 +218,20 @@ func BenchmarkLintConfig250(b *testing.B) {
 		}
 	}
 }
+
+func TestSameAddressIPs(t *testing.T) {
+	for _, tc := range []struct {
+		a, b []string
+		want bool
+	}{
+		{[]string{"10.0.0.2/32"}, []string{"10.0.0.2/24"}, true},
+		{[]string{"10.0.0.2/32", "fd00::2/128"}, []string{"fd00::2/64", "10.0.0.2/32", "10.0.0.2/32"}, true},
+		{[]string{"10.0.0.2/32"}, []string{"10.0.0.3/32"}, false},
+		{[]string{"10.0.0.2/32"}, []string{"10.0.0.2/32", "fd00::2/128"}, false},
+		{nil, nil, true},
+	} {
+		if got := sameAddressIPs(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameAddressIPs(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
