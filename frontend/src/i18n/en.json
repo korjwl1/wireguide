@@ -253,7 +253,24 @@
     "route_header_iface": "Interface",
     "route_vpn_badge": "VPN",
     "route_legend_vpn": "VPN route",
-    "route_legend_direct": "Other routes"
+    "route_legend_direct": "Other routes",
+    "dns_leak_dig_note": "Terminal tip: dig and nslookup bypass split-DNS resolvers, so private names can fail there even when the tunnel works. Use dscacheutil -q host -a name <name> or ping instead.",
+    "dns_leak_linux_note": "Terminal tip: use resolvectl query <name> to see which resolver answers a name.",
+    "dns_domains": "Split DNS domains",
+    "dns_domain_registered": "registered",
+    "dns_domain_missing": "not registered",
+    "dns_domain_mismatch": "other resolver",
+    "dns_try_label": "Try a name",
+    "dns_try_placeholder": "nas.corp.example",
+    "dns_try_run": "Resolve",
+    "dns_try_running": "Resolving...",
+    "dns_try_via": "routed to {resolver}",
+    "dns_try_via_domain": "routed to {resolver} (~{domain})",
+    "dns_try_via_domain_only": "routed to ~{domain} (no DNS server)",
+    "dns_try_not_found": "No addresses found",
+    "dns_try_timeout": "No answer within {seconds} s",
+    "dns_try_invalid_name": "Invalid host name",
+    "dns_try_failed": "Lookup failed"
   },
   "stats": {
     "speed_graph": "Speed Graph",
@@ -303,7 +320,11 @@
   "wifi_permission": {
     "title": "Location Services required",
     "desc": "Wi-Fi rules need permission to read the network name. Allow WireGuide in System Settings → Privacy & Security → Location Services.",
-    "open_settings": "Open Settings"
+    "open_settings": "Open Settings",
+    "desc_denied": "Location Services is denied for WireGuide, so Wi-Fi names can't be read and 'is not' SSID rules stay on hold. Allow it in System Settings → Privacy & Security → Location Services.",
+    "desc_restricted": "Location Services is restricted on this Mac (for example by a profile), so WireGuide can't read Wi-Fi names and 'is not' SSID rules stay on hold.",
+    "desc_not_determined": "Location Services has not been allowed for WireGuide yet, so Wi-Fi names can't be read. Allow it in System Settings → Privacy & Security → Location Services.",
+    "desc_disabled": "Location Services is turned off for this Mac, so Wi-Fi names can't be read and 'is not' SSID rules stay on hold. Turn on Location Services at the top of System Settings → Privacy & Security → Location Services."
   },
   "automation": {
     "title": "Automation",
@@ -358,7 +379,11 @@
       "v_overlap": "not connecting — {cidr} overlaps your current LAN",
       "v_blocked": "not reconnecting — the routing-loop watchdog stopped this tunnel; connect it by hand to clear",
       "v_no_match": "no rule matches the current network",
-      "net_unknown_denied": "Location Services denied for WireGuide — Wi-Fi names unknown, 'is not' SSID rules on hold"
+      "net_unknown_denied": "Location Services denied for WireGuide — Wi-Fi names unknown, 'is not' SSID rules on hold",
+      "net_unknown_not_allowed": "Location Services not yet allowed for WireGuide — Wi-Fi names unknown, 'is not' SSID rules on hold",
+      "net_unknown_roaming": "Wi-Fi name momentarily unavailable (reconnecting or roaming) — 'is not' rules hold",
+      "net_unknown_disabled": "Location Services is off for this Mac — Wi-Fi names unknown, 'is not' SSID rules on hold",
+      "net_unknown_restricted": "Location Services restricted on this Mac — Wi-Fi names unknown, 'is not' SSID rules on hold"
     }
   },
   "ping_health": {

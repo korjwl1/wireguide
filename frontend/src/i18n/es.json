@@ -253,7 +253,24 @@
     "route_header_iface": "Interfaz",
     "route_vpn_badge": "VPN",
     "route_legend_vpn": "Ruta VPN",
-    "route_legend_direct": "Otras rutas"
+    "route_legend_direct": "Otras rutas",
+    "dns_leak_dig_note": "Consejo para la terminal: dig y nslookup omiten los resolutores de DNS dividido, así que los nombres privados pueden fallar ahí aunque el túnel funcione. Usa dscacheutil -q host -a name <nombre> o ping en su lugar.",
+    "dns_leak_linux_note": "Consejo para la terminal: usa resolvectl query <nombre> para ver qué resolutor responde a un nombre.",
+    "dns_domains": "Dominios de DNS dividido",
+    "dns_domain_registered": "registrado",
+    "dns_domain_missing": "no registrado",
+    "dns_domain_mismatch": "otro resolutor",
+    "dns_try_label": "Probar un nombre",
+    "dns_try_placeholder": "nas.corp.example",
+    "dns_try_run": "Resolver",
+    "dns_try_running": "Resolviendo…",
+    "dns_try_via": "enviado a {resolver}",
+    "dns_try_via_domain": "enviado a {resolver} (~{domain})",
+    "dns_try_via_domain_only": "enviado a ~{domain} (sin servidor DNS)",
+    "dns_try_not_found": "No se han encontrado direcciones",
+    "dns_try_timeout": "Sin respuesta en {seconds} s",
+    "dns_try_invalid_name": "Nombre de host no válido",
+    "dns_try_failed": "La consulta ha fallado"
   },
   "stats": {
     "speed_graph": "Gráfico de velocidad",
@@ -303,7 +320,11 @@
   "wifi_permission": {
     "title": "Se necesita acceso a la localización",
     "desc": "Las reglas de Wi-Fi necesitan permiso para leer el nombre de la red. Permite el acceso a WireGuide en Ajustes del Sistema → Privacidad y seguridad → Localización.",
-    "open_settings": "Abrir Ajustes"
+    "open_settings": "Abrir Ajustes",
+    "desc_denied": "La localización está denegada para WireGuide, así que no se pueden leer los nombres de Wi-Fi y las reglas de SSID “no es” quedan en espera. Permite el acceso en Ajustes del Sistema → Privacidad y seguridad → Localización.",
+    "desc_restricted": "La localización está restringida en este Mac (por ejemplo, por un perfil), así que WireGuide no puede leer los nombres de Wi-Fi y las reglas de SSID “no es” quedan en espera.",
+    "desc_not_determined": "Todavía no se ha permitido la localización para WireGuide, así que no se pueden leer los nombres de Wi-Fi. Permite el acceso en Ajustes del Sistema → Privacidad y seguridad → Localización.",
+    "desc_disabled": "La localización está desactivada en este Mac, así que no se pueden leer los nombres de Wi-Fi y las reglas de SSID “no es” quedan en espera. Activa Localización en la parte superior de Ajustes del Sistema → Privacidad y seguridad → Localización."
   },
   "automation": {
     "title": "Automatización",
@@ -358,7 +379,11 @@
       "v_overlap": "no se conecta — {cidr} se solapa con tu LAN actual",
       "v_blocked": "no se reconecta — el vigilante de bucles de enrutamiento ha detenido este túnel; conéctalo manualmente para desbloquearlo",
       "v_no_match": "ninguna regla coincide con la red actual",
-      "net_unknown_denied": "Localización denegada para WireGuide — nombres de Wi-Fi desconocidos; las reglas de SSID “no es” quedan en espera"
+      "net_unknown_denied": "Localización denegada para WireGuide — nombres de Wi-Fi desconocidos; las reglas de SSID “no es” quedan en espera",
+      "net_unknown_not_allowed": "Localización aún no permitida para WireGuide — nombres de Wi-Fi desconocidos; las reglas de SSID “no es” quedan en espera",
+      "net_unknown_roaming": "Nombre de Wi-Fi no disponible momentáneamente (reconectando o en itinerancia) — las reglas “no es” quedan en espera",
+      "net_unknown_disabled": "Localización desactivada en este Mac — nombres de Wi-Fi desconocidos; las reglas de SSID “no es” quedan en espera",
+      "net_unknown_restricted": "Localización restringida en este Mac — nombres de Wi-Fi desconocidos; las reglas de SSID “no es” quedan en espera"
     }
   },
   "ping_health": {

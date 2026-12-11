@@ -3,10 +3,8 @@ package diag
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"net"
 	"net/netip"
-	"os/exec"
 	"runtime"
 	"sort"
 	"strings"
@@ -83,19 +81,37 @@ func darwinDefaultResolvers(blocks []scutilResolver) []string {
 	return defaults
 }
 
-// evaluateSplitDNS checks, for every split-DNS match domain, that an
-// unscoped supplemental resolver exists whose nameservers belong to the domain's configured servers. It returns the domains lacking one. Pure.
-func evaluateSplitDNS(blocks []scutilResolver, p domain.DNSEntries) []string {
-	return evaluateSplitDNSPlans(blocks, []domain.DNSEntries{p})
+// missingOf returns the domains of checks that no expected tunnel resolver
+// owns, in the order of checks. Pure.
+func missingOf(checks []DomainCheck) (missing []string) {
+	for _, c := range checks {
+		if !c.Registered {
+			missing = append(missing, c.Domain)
+		}
+	}
+	return missing
 }
 
-func evaluateSplitDNSPlans(blocks []scutilResolver, plans []domain.DNSEntries) (missing []string) {
+// splitDomainChecks is the per-domain form of the ownership check: one row
+// per match or search domain of the plans, sorted by domain. Registered means
+// an unscoped supplemental resolver exists for the domain and every one of its
+// nameservers is a configured server of a tunnel claiming that domain.
+// Resolver is the nameserver the system routes the domain to: the first
+// expected one when registered, otherwise the first unexpected one, and ""
+// when no unscoped block serves the domain. The leak test's missing-domain
+// list and its per-domain rows both derive from this one function so they
+// cannot disagree. Pure.
+func splitDomainChecks(blocks []scutilResolver, plans []domain.DNSEntries) []DomainCheck {
 	expected := make(map[string]map[string]bool)
+	search := make(map[string]bool)
 	for _, p := range plans {
-		for _, d := range append(append([]string(nil), p.Match...), p.Search...) {
+		add := func(d string, isSearch bool) {
 			d = strings.ToLower(d)
 			if expected[d] == nil {
 				expected[d] = make(map[string]bool)
+			}
+			if isSearch {
+				search[d] = true
 			}
 			for _, s := range p.Servers {
 				if ip := net.ParseIP(s); ip != nil {
@@ -103,29 +119,62 @@ func evaluateSplitDNSPlans(blocks []scutilResolver, plans []domain.DNSEntries) (
 				}
 			}
 		}
+		for _, d := range p.Match {
+			add(d, false)
+		}
+		for _, d := range p.Search {
+			add(d, true)
+		}
 	}
+	checks := make([]DomainCheck, 0, len(expected))
 	for d, servers := range expected {
-		found := false
-		wrong := false
+		c := DomainCheck{Domain: d}
+		var firstOK, firstBad string
 		for _, b := range blocks {
-			if b.Scoped || b.Domain != strings.ToLower(d) {
+			if b.Scoped || b.Domain != d {
 				continue
 			}
 			for _, ns := range b.Nameservers {
 				ip := net.ParseIP(ns)
 				if ip != nil && servers[ip.String()] {
-					found = true
-				} else {
-					wrong = true
+					if firstOK == "" {
+						firstOK = ns
+					}
+				} else if firstBad == "" {
+					firstBad = ns
 				}
 			}
 		}
-		if !found || wrong {
-			missing = append(missing, d)
+		c.Registered = firstOK != "" && firstBad == ""
+		if c.Registered {
+			c.Resolver = firstOK
+		} else {
+			c.Resolver = firstBad
+		}
+		// A domain that is both a match and a search entry is a match
+		// domain for display; only pure search entries are flagged.
+		c.Search = search[d] && !containsFold(plansMatch(plans), d)
+		checks = append(checks, c)
+	}
+	sort.Slice(checks, func(i, j int) bool { return checks[i].Domain < checks[j].Domain })
+	return checks
+}
+
+func plansMatch(plans []domain.DNSEntries) []string {
+	var out []string
+	for _, p := range plans {
+		out = append(out, p.Match...)
+	}
+	return out
+}
+
+func containsFold(list []string, s string) bool {
+	for _, v := range list {
+		if strings.EqualFold(v, s) {
+			return true
 		}
 	}
-	sort.Strings(missing)
-	return missing
+	return false
 }
 
 // runSplitDNSCheck is the split-mode variant of the leak test. In split mode
@@ -148,12 +197,12 @@ func runSplitDNSChecks(ctx context.Context, result *DNSLeakResult, plans []domai
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, "scutil", "--dns").Output()
+	blocks, err := readScutilDNS(cctx)
 	if err != nil {
-		result.Error = fmt.Sprintf("scutil --dns: %v", err)
+		result.Error = err.Error()
 		return result
 	}
-	return evaluateSplitDNSResult(result, plans, parseScutilDNS(string(out)))
+	return evaluateSplitDNSResult(result, plans, blocks)
 }
 
 func evaluateSplitDNSResult(result *DNSLeakResult, plans []domain.DNSEntries, blocks []scutilResolver) *DNSLeakResult {
@@ -181,9 +230,10 @@ func evaluateSplitDNSResult(result *DNSLeakResult, plans []domain.DNSEntries, bl
 			}
 		}
 	}
-	result.MissingMatchDomains = evaluateSplitDNSPlans(blocks, plans)
+	result.Domains = splitDomainChecks(blocks, plans)
+	result.MissingMatchDomains = missingOf(result.Domains)
 	if len(result.MissingMatchDomains) > 0 {
-		message := "split DNS: no supplemental resolver for " + strings.Join(result.MissingMatchDomains, ", ")
+		message := splitDNSMessage(result.Domains)
 		if result.Error != "" {
 			result.Error += "; " + message
 		} else {
@@ -191,6 +241,33 @@ func evaluateSplitDNSResult(result *DNSLeakResult, plans []domain.DNSEntries, bl
 		}
 	}
 	return result
+}
+
+// splitDNSMessage summarises the unregistered domains of checks, separating
+// domains with no supplemental resolver from domains another resolver owns.
+// "" when every domain is registered. Pure.
+func splitDNSMessage(checks []DomainCheck) string {
+	var absent, other []string
+	for _, c := range checks {
+		switch {
+		case c.Registered:
+		case c.Resolver == "":
+			absent = append(absent, c.Domain)
+		default:
+			other = append(other, c.Domain)
+		}
+	}
+	var parts []string
+	if len(absent) > 0 {
+		parts = append(parts, "no supplemental resolver for "+strings.Join(absent, ", "))
+	}
+	if len(other) > 0 {
+		parts = append(parts, "routed to another resolver: "+strings.Join(other, ", "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "split DNS: " + strings.Join(parts, "; ")
 }
 
 // RunDNSLeakTestForTunnels preserves each domain's resolver ownership.
@@ -214,11 +291,10 @@ func RunDNSLeakTestForTunnels(perTunnel [][]string) *DNSLeakResult {
 	if hasGlobal && runtime.GOOS == "darwin" {
 		// One OS snapshot: supplemental resolvers must never expand the set of
 		// allowed DEFAULT resolvers, even when both share the same server IP.
-		out, err := exec.CommandContext(ctx, "scutil", "--dns").Output()
+		blocks, err := readScutilDNS(ctx)
 		if err != nil {
-			return &DNSLeakResult{Error: fmt.Sprintf("scutil --dns: %v", err)}
+			return &DNSLeakResult{Error: err.Error()}
 		}
-		blocks := parseScutilDNS(string(out))
 		defaults := darwinDefaultResolvers(blocks)
 		result := runGlobalDNSCheck(ctx, ExpectedDNSForTunnels(perTunnel), func() ([]string, error) { return defaults, nil })
 		return evaluateSplitDNSResult(result, plans, blocks)

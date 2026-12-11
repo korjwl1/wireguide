@@ -253,7 +253,24 @@
     "route_header_iface": "インターフェース",
     "route_vpn_badge": "VPN",
     "route_legend_vpn": "VPN ルート",
-    "route_legend_direct": "その他の経路"
+    "route_legend_direct": "その他の経路",
+    "dns_leak_dig_note": "ターミナルのヒント: dig と nslookup はドメイン別 DNS のリゾルバを迂回するため、トンネルが正常でもプライベートな名前の解決に失敗することがあります。代わりに dscacheutil -q host -a name <名前> か ping を使ってください。",
+    "dns_leak_linux_note": "ターミナルのヒント: resolvectl query <名前> で、どのリゾルバが応答するか確認できます。",
+    "dns_domains": "ドメイン別 DNS",
+    "dns_domain_registered": "登録済み",
+    "dns_domain_missing": "未登録",
+    "dns_domain_mismatch": "別のリゾルバ",
+    "dns_try_label": "名前を試す",
+    "dns_try_placeholder": "nas.corp.example",
+    "dns_try_run": "解決",
+    "dns_try_running": "解決中...",
+    "dns_try_via": "{resolver} へ転送",
+    "dns_try_via_domain": "{resolver} へ転送 (~{domain})",
+    "dns_try_via_domain_only": "~{domain} へ転送 (DNS サーバーなし)",
+    "dns_try_not_found": "アドレスが見つかりません",
+    "dns_try_timeout": "{seconds} 秒以内に応答なし",
+    "dns_try_invalid_name": "無効なホスト名",
+    "dns_try_failed": "名前解決に失敗しました"
   },
   "stats": {
     "speed_graph": "速度グラフ",
@@ -303,7 +320,11 @@
   "wifi_permission": {
     "title": "位置情報サービスの許可が必要",
     "desc": "Wi-Fi ルールを使うにはネットワーク名の確認を許可する必要があります。システム設定 → プライバシーとセキュリティ → 位置情報サービスで WireGuide を許可してください。",
-    "open_settings": "設定を開く"
+    "open_settings": "設定を開く",
+    "desc_denied": "WireGuide の位置情報サービスが拒否されているため、Wi-Fi 名を取得できず「でない」SSID ルールは保留されます。システム設定 → プライバシーとセキュリティ → 位置情報サービスで許可してください。",
+    "desc_restricted": "この Mac では位置情報サービスが制限されている（プロファイルなど）ため、WireGuide は Wi-Fi 名を取得できず「でない」SSID ルールは保留されます。",
+    "desc_not_determined": "WireGuide の位置情報サービスがまだ許可されていないため、Wi-Fi 名を取得できません。システム設定 → プライバシーとセキュリティ → 位置情報サービスで許可してください。",
+    "desc_disabled": "この Mac の位置情報サービスがオフになっているため、Wi-Fi 名を取得できず「でない」SSID ルールは保留されます。システム設定 → プライバシーとセキュリティ → 位置情報サービスの上部で位置情報サービスをオンにしてください。"
   },
   "automation": {
     "title": "オートメーション",
@@ -358,7 +379,11 @@
       "v_overlap": "接続しません — {cidr} が現在の LAN と重複しています",
       "v_blocked": "再接続しません — ルーティングループ監視がこのトンネルを停止しました。手動で接続すると解除されます",
       "v_no_match": "現在のネットワークに一致するルールはありません",
-      "net_unknown_denied": "WireGuide の位置情報サービスが拒否されています — Wi-Fi 名が不明のため「でない」SSID ルールは保留中です"
+      "net_unknown_denied": "WireGuide の位置情報サービスが拒否されています — Wi-Fi 名が不明のため「でない」SSID ルールは保留中です",
+      "net_unknown_not_allowed": "WireGuide の位置情報サービスがまだ許可されていません — Wi-Fi 名が不明のため「でない」SSID ルールは保留中です",
+      "net_unknown_roaming": "Wi-Fi 名を一時的に取得できません (再接続またはローミング中) — 「でない」ルールは保留中です",
+      "net_unknown_disabled": "この Mac の位置情報サービスがオフです — Wi-Fi 名が不明のため「でない」SSID ルールは保留中です",
+      "net_unknown_restricted": "この Mac では位置情報サービスが制限されています — Wi-Fi 名が不明のため「でない」SSID ルールは保留中です"
     }
   },
   "ping_health": {

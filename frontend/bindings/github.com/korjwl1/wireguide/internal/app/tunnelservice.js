@@ -301,6 +301,18 @@ export function GetKnownSSIDs() {
 }
 
 /**
+ * GetLocationAuthorization reports the GUI process's own macOS Location
+ * Services state (authorized / denied / restricted / not_determined /
+ * disabled / unknown). Read-only: it returns the last state CoreLocation
+ * reported and never prompts. Only the GUI process asks — the root helper
+ * must never request or report an authorization.
+ * @returns {$CancellablePromise<string>}
+ */
+export function GetLocationAuthorization() {
+    return $Call.ByID(3862500133);
+}
+
+/**
  * GetRoutingTable returns the current OS routing table.
  * @returns {$CancellablePromise<$models.RouteEntry[]>}
  */
@@ -561,6 +573,22 @@ export function RenameTunnel(oldName, newName) {
 }
 
 /**
+ * ResolveHost resolves name with Go's default resolver (libSystem's
+ * getaddrinfo on macOS), which, unlike dig/nslookup, honours split-DNS
+ * supplemental resolvers, and reports which resolver the system routes the
+ * name to (from the resolver configuration, not from the answer). The whole
+ * call is bounded by diag.ProbeTimeout and cancelled when the service shuts
+ * down.
+ * @param {string} name
+ * @returns {$CancellablePromise<$models.ResolveResult | null>}
+ */
+export function ResolveHost(name) {
+    return $Call.ByID(3083149897, name).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType32($result);
+    }));
+}
+
+/**
  * RunDNSLeakTest performs a DNS leak test using the currently active tunnel's
  * DNS servers as the expected (VPN) resolvers. If no tunnel is connected, the
  * expected set is empty — all detected resolvers will be flagged as leaks.
@@ -568,7 +596,7 @@ export function RenameTunnel(oldName, newName) {
  */
 export function RunDNSLeakTest() {
     return $Call.ByID(2469114850).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType32($result);
+        return $$createType34($result);
     }));
 }
 
@@ -808,5 +836,7 @@ const $$createType27 = $Create.Array($$createType26);
 const $$createType28 = config$0.Diagnostic.createFrom;
 const $$createType29 = $Create.Array($$createType28);
 const $$createType30 = $Create.Array($$createType24);
-const $$createType31 = $models.DNSLeakResult.createFrom;
+const $$createType31 = $models.ResolveResult.createFrom;
 const $$createType32 = $Create.Nullable($$createType31);
+const $$createType33 = $models.DNSLeakResult.createFrom;
+const $$createType34 = $Create.Nullable($$createType33);
