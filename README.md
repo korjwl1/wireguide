@@ -104,7 +104,7 @@ WireGuide ships fewer knobs than most desktop VPN clients on purpose. The trade 
 - **WireGuard engine.** Uses [wireguard-go](https://git.zx2c4.com/wireguard-go) with Wintun by default; Windows can switch to the official WireGuardNT kernel driver, and Linux can switch to the in-kernel WireGuard module, in Settings. Standard WireGuard configurations.
 - **Recorded verification.** Pull requests run a Windows/macOS/Linux test matrix. Runtime checks record the actual hardware and scenarios exercised; see [tested coverage](#tested-coverage) and the [0.6.0 verification report](docs/analysis/macos-native-verification-20261015.md#full-application-verification--2026-10-21).
 
-If something breaks, helper logs are plain text — not behind a paywall. Open an issue and attach them.
+If something breaks, helper logs are plain text — not behind a paywall. Open an issue and attach them. On macOS they are readable only by root: `sudo tail -n 200 /var/log/wireguide-helper.log`.
 
 ---
 

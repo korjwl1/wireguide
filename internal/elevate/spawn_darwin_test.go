@@ -290,3 +290,14 @@ func TestPlistLogPaths(t *testing.T) {
 		t.Fatal("launchd capture and rotated helper log must be different files")
 	}
 }
+
+// TestInstallFailureHintUsesSudo pins that the failure message tells users to
+// read the root-only helper logs with sudo; a plain path would just fail with
+// "Permission denied".
+func TestInstallFailureHintUsesSudo(t *testing.T) {
+	hint := installFailureHint()
+	want := "sudo tail -n 200 " + logrotate.HelperLogPath + " " + logrotate.HelperStderrPath
+	if !strings.Contains(hint, want) {
+		t.Fatalf("hint = %q, want it to contain %q", hint, want)
+	}
+}
