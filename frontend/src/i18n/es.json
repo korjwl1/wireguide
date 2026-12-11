@@ -285,6 +285,7 @@
     "address_title": "Address de interfaz compartida",
     "same_address": "misma Address",
     "address_message": "Un túnel que ya está activo (conectado, conectándose o desconectándose) usa la misma Address de interfaz. Dos túneles con la misma dirección pueden hacer que el enrutamiento sea ambiguo. Puedes desconectarlo primero o conectar igualmente.",
+    "address_message_many": "Varios túneles que ya están activos (conectados, conectándose o desconectándose) usan la misma Address de interfaz. Varios túneles con la misma dirección pueden hacer que el enrutamiento sea ambiguo. Puedes desconectarlos todos primero o conectar igualmente.",
     "disconnect_and_connect": "Desconectar {names} y conectar",
     "disconnect_failed": "Error al desconectar: {error}"
   },

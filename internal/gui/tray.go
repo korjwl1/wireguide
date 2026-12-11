@@ -14,6 +14,7 @@ import (
 	"time"
 
 	wgapp "github.com/korjwl1/wireguide/internal/app"
+	"github.com/korjwl1/wireguide/internal/diag"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/icons"
 	"golang.org/x/image/draw"
@@ -697,7 +698,7 @@ func (t *trayManager) rebuildMenu() {
 					slog.Warn("tray disconnect failed", "tunnel", tunName, "error", err)
 				}
 			} else {
-				if err := t.svc.Connect(tunName); err != nil {
+				if err := t.connect(tunName); err != nil {
 					slog.Warn("tray connect failed", "tunnel", tunName, "error", err)
 				}
 			}
@@ -753,10 +754,40 @@ func (t *trayManager) handleNativeTrayAction(action string) {
 		if active {
 			err = t.svc.DisconnectTunnel(name)
 		} else {
-			err = t.svc.Connect(name)
+			err = t.connect(name)
 		}
 		if err != nil {
 			slog.Warn("tray tunnel action failed", "tunnel", name, "error", err)
 		}
 	}
+}
+
+// ConnectRequestEvent asks the window to connect a tunnel through its own
+// connect flow (conflict check and warning dialog).
+type ConnectRequestEvent struct {
+	TunnelName string `json:"tunnel_name"`
+}
+
+// connect is the tray's Connect: the same conflict check the window runs
+// first. The tray cannot show the warning dialog, so a tunnel with route or
+// shared-Address conflicts is handed to the window, which re-checks and
+// asks; without conflicts it connects directly as before.
+func (t *trayManager) connect(name string) error {
+	return trayConnect(name, t.svc.CheckConflicts, t.svc.Connect, func(name string) {
+		showDock()
+		t.app.Event.Emit("connect_request", ConnectRequestEvent{TunnelName: name})
+	})
+}
+
+// trayConnect connects name unless check reports conflicts, in which case
+// it calls handoff instead. A failed check does not block the connect,
+// matching the window (CheckConflicts itself already treats a failed scan
+// as no conflict).
+func trayConnect(name string, check func(string) ([]diag.ConflictInfo, error), connect func(string) error, handoff func(string)) error {
+	if conflicts, err := check(name); err == nil && len(conflicts) > 0 {
+		slog.Info("tray connect has conflicts; asking in the window", "tunnel", name, "conflicts", len(conflicts))
+		handoff(name)
+		return nil
+	}
+	return connect(name)
 }

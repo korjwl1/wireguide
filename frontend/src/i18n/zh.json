@@ -285,6 +285,7 @@
     "address_title": "接口 Address 重复",
     "same_address": "相同的 Address",
     "address_message": "已有处于活动状态（已连接、正在连接或正在断开）的隧道在使用相同的接口 Address。两条隧道占用同一地址可能导致路由不明确。你可以先断开它，或直接连接。",
+    "address_message_many": "已有多条处于活动状态（已连接、正在连接或正在断开）的隧道在使用相同的接口 Address。多条隧道占用同一地址可能导致路由不明确。你可以先将它们全部断开，或直接连接。",
     "disconnect_and_connect": "断开 {names} 并连接",
     "disconnect_failed": "断开失败：{error}"
   },

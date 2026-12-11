@@ -112,11 +112,12 @@ func (s *TunnelService) importZipReader(r *zip.Reader) ([]ZipImportResult, error
 		}
 		declared += f.UncompressedSize64
 	}
-	// Load the saved tunnels once for the duplicate-Address check; importConfig
-	// adds each imported tunnel so later entries are checked against earlier ones.
-	saved := s.otherTunnelConfigs("")
+	// Read the saved tunnels' Addresses once for the duplicate-Address check;
+	// importConfig adds each imported tunnel so later entries are checked
+	// against earlier ones.
+	saved := s.otherTunnelAddresses("")
 	if saved == nil {
-		saved = map[string]*config.WireGuardConfig{}
+		saved = map[string][]string{}
 	}
 	var results []ZipImportResult
 	for _, f := range r.File {

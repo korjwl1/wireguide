@@ -285,6 +285,7 @@
     "address_title": "Shared interface Address",
     "same_address": "same Address",
     "address_message": "A tunnel that is already active (up, connecting or disconnecting) uses the same interface Address. Two tunnels claiming one address can make routing ambiguous. You can disconnect it first, or connect anyway.",
+    "address_message_many": "Other tunnels that are already active (up, connecting or disconnecting) use the same interface Address. Several tunnels claiming one address can make routing ambiguous. You can disconnect them all first, or connect anyway.",
     "disconnect_and_connect": "Disconnect {names} and Connect",
     "disconnect_failed": "Disconnect failed: {error}"
   },

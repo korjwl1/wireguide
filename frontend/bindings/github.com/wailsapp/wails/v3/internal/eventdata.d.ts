@@ -23,6 +23,7 @@ declare module "@wailsio/runtime" {
         interface CustomEvents {
             "automation_changed": {};
             "config_changed": {};
+            "connect_request": gui$0.ConnectRequestEvent;
             "files-dropped": { [_ in string]?: any };
             "helper": gui$0.HelperEvent;
             "helper_reset": {};

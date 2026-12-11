@@ -3,10 +3,13 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/korjwl1/wireguide/internal/domain"
 )
 
 // Diagnostic severities. They map 1:1 onto CodeMirror's lint severities.
@@ -55,11 +58,11 @@ type Diagnostic struct {
 	Fix     *Fix              `json:"fix,omitempty"`
 }
 
-// Lint returns advisory diagnostics for cfg. others holds the other saved
-// tunnels keyed by name (exclude the tunnel being edited) for cross-tunnel
-// checks (duplicate interface Address); it may be nil. Lint never affects
-// Validate/IsValid.
-func Lint(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic {
+// Lint returns advisory diagnostics for cfg. others holds the interface
+// Address lists of the other saved tunnels keyed by name (exclude the tunnel
+// being edited) for the cross-tunnel duplicate-Address check; it may be nil.
+// Lint never affects Validate/IsValid.
+func Lint(cfg *WireGuardConfig, others map[string][]string) []Diagnostic {
 	if cfg == nil {
 		return nil
 	}
@@ -202,12 +205,12 @@ func Lint(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic
 const addressSharedNames = 2
 
 // DuplicateAddressDiagnostics returns one info diagnostic per IP in cfg's
-// interface Address that another entry of others also uses (prefix length
-// ignored). Each names at most addressSharedNames of those tunnels, sorted by
+// interface Address that another entry of others (tunnel name -> its
+// Address list) also uses (prefix length ignored). Each names at most addressSharedNames of those tunnels, sorted by
 // name: code address_shared when that is all of them, otherwise
 // address_shared_more with the remaining count in Args["more"]. others must
 // not contain cfg itself.
-func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic {
+func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string][]string) []Diagnostic {
 	if len(others) == 0 || len(cfg.Interface.Address) == 0 {
 		return nil
 	}
@@ -216,25 +219,37 @@ func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGu
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	users := make(map[string][]string) // IP -> sorted names of others using it
+	// IPs of cfg first, so the scan of others only records tunnels that
+	// matter: a provider bundle of hundreds of tunnels costs no map growth
+	// unless they share cfg's Address.
+	users := make(map[netip.Addr][]string, len(cfg.Interface.Address)) // IP -> sorted names of others using it
+	for _, a := range cfg.Interface.Address {
+		if ip, ok := domain.AddressIP(a); ok {
+			users[ip] = nil
+		}
+	}
+	if len(users) == 0 {
+		return nil
+	}
 	for _, name := range names {
 		other := others[name]
-		if other == nil {
-			continue
-		}
-		seen := make(map[string]bool, len(other.Interface.Address))
-		for _, a := range other.Interface.Address {
-			if ip := addrIP(a); ip != "" && !seen[ip] {
-				seen[ip] = true
-				users[ip] = append(users[ip], name)
+		for i, a := range other {
+			ip, ok := domain.AddressIP(a)
+			if !ok {
+				continue
 			}
+			list, mine := users[ip]
+			if !mine || seenBefore(other[:i], ip) {
+				continue
+			}
+			users[ip] = append(list, name)
 		}
 	}
 	var out []Diagnostic
-	done := make(map[string]bool, len(cfg.Interface.Address))
+	done := make(map[netip.Addr]bool, len(cfg.Interface.Address))
 	for _, a := range cfg.Interface.Address {
-		ip := addrIP(a)
-		if ip == "" || done[ip] || len(users[ip]) == 0 {
+		ip, ok := domain.AddressIP(a)
+		if !ok || done[ip] || len(users[ip]) == 0 {
 			continue
 		}
 		done[ip] = true
@@ -263,35 +278,15 @@ func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGu
 	return out
 }
 
-// SharedAddresses returns the entries of a (as written) whose IP also appears
-// in b, ignoring the prefix length.
-func SharedAddresses(a, b []string) []string {
-	set := make(map[string]struct{}, len(b))
-	for _, s := range b {
-		if ip := addrIP(s); ip != "" {
-			set[ip] = struct{}{}
+// seenBefore reports whether an entry of addrs has IP ip, so a tunnel listing
+// one IP twice is named once.
+func seenBefore(addrs []string, ip netip.Addr) bool {
+	for _, a := range addrs {
+		if other, ok := domain.AddressIP(a); ok && other == ip {
+			return true
 		}
 	}
-	var shared []string
-	for _, s := range a {
-		if ip := addrIP(s); ip != "" {
-			if _, ok := set[ip]; ok {
-				shared = append(shared, s)
-			}
-		}
-	}
-	return shared
-}
-
-func addrIP(s string) string {
-	s = strings.TrimSpace(s)
-	if ip, _, err := net.ParseCIDR(s); err == nil {
-		return ip.String()
-	}
-	if ip := net.ParseIP(s); ip != nil {
-		return ip.String()
-	}
-	return ""
+	return false
 }
 
 // reverseZoneDiagnostic suggests every reverse zone the routes need. The
