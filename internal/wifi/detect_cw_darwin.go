@@ -10,7 +10,6 @@ package wifi
 const char* cwCurrentSSID(void);
 const char* cwInterfaceName(void);
 void cwRequestLocationAuthorization(void);
-int  cwLocationAuthorizationStatus(void);
 int  cwStartSSIDMonitor(void);
 void cwStopSSIDMonitor(void);
 */
@@ -40,14 +39,6 @@ func currentSSIDCoreWLAN() string {
 // user can grant SSID access in System Settings → Privacy & Security → Location Services.
 func RequestLocationAuthorization() {
 	C.cwRequestLocationAuthorization()
-}
-
-// locationAuthorizationRaw returns the last Location Services state the
-// main-thread CLLocationManager reported: a CLAuthorizationStatus, -2 when
-// Location Services is off for the whole Mac, or -1 when none has been
-// reported. It reads a cached value: no CoreLocation call, never prompts.
-func locationAuthorizationRaw() int {
-	return int(C.cwLocationAuthorizationStatus())
 }
 
 // goLocationAuthChanged is called from a private serial dispatch queue each

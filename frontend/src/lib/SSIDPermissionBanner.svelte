@@ -1,9 +1,10 @@
 <script>
   // Shows a persistent banner when Location Services permission is needed
-  // to read the current Wi-Fi SSID. Polls every 2s and auto-dismisses
-  // once permission is granted.
+  // to read the current Wi-Fi SSID. Polls every 2s while the window is
+  // visible and auto-dismisses once permission is granted.
   import { onDestroy } from 'svelte';
   import { t } from '../i18n/index.js';
+  import { windowVisible } from '../stores/automation.js';
   import { ssidPermissionBanner } from './ssidPermission.js';
 
   export let TunnelService;
@@ -16,6 +17,7 @@
   // 3 s, longer than the poll period.
   let inflight = false;
   let destroyed = false;
+  let visible = true;
 
   async function check() {
     if (!TunnelService) return;
@@ -32,22 +34,36 @@
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   }
 
-  function startPolling() {
-    if (pollTimer || destroyed) return;
-    pollTimer = setInterval(async () => {
-      if (inflight) return;
-      inflight = true;
-      try {
-        const next = ssidPermissionBanner(await TunnelService.CheckSSIDPermission());
-        if (destroyed) return;
-        banner = next;
-        if (!next.show) stopPolling();
-      } catch (_) {
-      } finally {
-        inflight = false;
-      }
-    }, 2000);
+  async function poll() {
+    if (inflight) return;
+    inflight = true;
+    try {
+      const next = ssidPermissionBanner(await TunnelService.CheckSSIDPermission());
+      if (destroyed) return;
+      banner = next;
+      if (!next.show) stopPolling();
+    } catch (_) {
+    } finally {
+      inflight = false;
+    }
   }
+
+  function startPolling() {
+    if (pollTimer || destroyed || !visible) return;
+    pollTimer = setInterval(poll, 2000);
+  }
+
+  // Nothing to keep live while the window is hidden; when it is shown
+  // again, check at once rather than a full period later.
+  const unsubscribeVisible = windowVisible.subscribe((v) => {
+    visible = v;
+    if (!v) {
+      stopPolling();
+    } else if (banner && banner.show && !pollTimer && !destroyed) {
+      poll();
+      startPolling();
+    }
+  });
 
   function openSettings() {
     TunnelService.OpenLocationSettings();
@@ -57,6 +73,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    unsubscribeVisible();
     stopPolling();
   });
 </script>

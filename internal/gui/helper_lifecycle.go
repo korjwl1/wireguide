@@ -351,8 +351,11 @@ func startHelperHealthMonitor(app *application.App, clients *ipc.ClientHolder, d
 				// silently miss status / log / wifi_ssid events from
 				// the new helper — the previous Subscribe failed
 				// during recovery and was never retried.
+				// The helper may have restarted behind the same socket
+				// with no SSID, as in recoverHelper.
 				slog.Info("helper reachable again")
 				bridge.Resubscribe()
+				ResendSSIDToHelper()
 				app.Event.Emit("helper", HelperEvent{Alive: true})
 				wasAlive = true
 			}
@@ -412,7 +415,7 @@ func recoverHelper(clients *ipc.ClientHolder, bridge *eventBridge, dataDir strin
 	// and the reporter is change-driven) — push the current one so SSID
 	// automation rules resume immediately instead of after the next
 	// Wi-Fi transition.
-	ResendSSIDToHelper(clients)
+	ResendSSIDToHelper()
 	return true
 }
 

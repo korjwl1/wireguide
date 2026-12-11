@@ -1,20 +1,26 @@
 #import <CoreWLAN/CoreWLAN.h>
 #import <CoreLocation/CoreLocation.h>
-#include <stdatomic.h>
 #include <stdlib.h>
 
-// gLocStatus holds this process's Location Services state as last reported
-// by gLocManager: a CLAuthorizationStatus (0 not determined, 1 restricted,
-// 2 denied, 3/4 authorized), -2 when Location Services is off for the
-// whole Mac, or -1 before the first report (and always in a process that
-// never calls cwRequestLocationAuthorization, such as the helper).
-static _Atomic int gLocStatus = -1;
+// CoreWLAN and CoreLocation glue for detect_cw_darwin.go.
+//
+// cgo compiles this file with manual reference counting (no -fobjc-arc),
+// and the cgo threads that call into it have no autorelease pool of their
+// own. Objective-C work that runs on the calling thread is therefore
+// wrapped in @autoreleasepool; without one, every call leaves its
+// autoreleased objects (a CoreWLAN XPC proxy per cwCurrentSSID call)
+// alive for the life of the process. Work dispatched to the main queue or
+// to wgPublishLocationStatus's queue runs inside a pool already.
+//
+// Location Services state lives in Go: wgPublishLocationStatus reports each
+// state from the main-thread gLocManager to goLocationAuthChanged, and
+// LocationAuthorization reads Go's copy. The helper never calls
+// cwRequestLocationAuthorization, so it never reports a state.
 
-// wgPublishLocationStatus records raw in gLocStatus and reports it to Go.
-// It runs the work on a private serial queue so reports keep their order
-// and +locationServicesEnabled (an XPC round trip that Apple warns against
-// on the main thread) is only called off the main thread, inside an
-// autorelease pool. That class method is only consulted for "denied",
+// wgPublishLocationStatus reports raw to Go. It runs the work on a private
+// serial queue so reports keep their order and +locationServicesEnabled
+// (an XPC round trip that Apple warns against on the main thread) is only
+// called off the main thread, inside an autorelease pool. That class method is only consulted for "denied",
 // because a system-wide off switch is reported to the app as denied.
 static void wgPublishLocationStatus(int raw) {
     static dispatch_queue_t queue;
@@ -29,7 +35,6 @@ static void wgPublishLocationStatus(int raw) {
             if (status == (int)kCLAuthorizationStatusDenied && ![CLLocationManager locationServicesEnabled]) {
                 status = -2;
             }
-            atomic_store(&gLocStatus, status);
             goLocationAuthChanged(status);
         }
     });
@@ -51,8 +56,8 @@ static WGLocationDelegate *gLocDelegate = nil;
 
 // cwRequestLocationAuthorization triggers the CoreLocation authorization flow
 // so this .app bundle appears in System Settings → Location Services, and
-// seeds gLocStatus from the new manager. Must be dispatched to the main
-// thread; safe to call multiple times.
+// reports the new manager's current state to Go. The work is dispatched to
+// the main thread; safe to call multiple times.
 void cwRequestLocationAuthorization(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gLocManager != nil) return;
@@ -64,28 +69,25 @@ void cwRequestLocationAuthorization(void) {
     });
 }
 
-// cwLocationAuthorizationStatus returns gLocStatus. It reads one atomic
-// int: no CoreLocation call, no XPC, safe on any thread.
-int cwLocationAuthorizationStatus(void) {
-    return atomic_load(&gLocStatus);
-}
-
+// cwCurrentSSID and cwInterfaceName return a strdup'd copy (the caller
+// frees it) or NULL. The copy is made inside the pool, before the
+// autoreleased NSString it comes from is released.
 const char* cwCurrentSSID(void) {
-    CWWiFiClient *client = [CWWiFiClient sharedWiFiClient];
-    CWInterface *iface = [client interface];
-    if (!iface) return NULL;
-    NSString *ssid = [iface ssid];
-    if (!ssid || ssid.length == 0) return NULL;
-    return strdup([ssid UTF8String]);
+    @autoreleasepool {
+        CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interface];
+        NSString *ssid = iface ? [iface ssid] : nil;
+        if (!ssid || ssid.length == 0) return NULL;
+        return strdup([ssid UTF8String]);
+    }
 }
 
 const char* cwInterfaceName(void) {
-    CWWiFiClient *client = [CWWiFiClient sharedWiFiClient];
-    CWInterface *iface = [client interface];
-    if (!iface) return NULL;
-    NSString *name = [iface interfaceName];
-    if (!name || name.length == 0) return NULL;
-    return strdup([name UTF8String]);
+    @autoreleasepool {
+        CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interface];
+        NSString *name = iface ? [iface interfaceName] : nil;
+        if (!name || name.length == 0) return NULL;
+        return strdup([name UTF8String]);
+    }
 }
 
 // ---------- Event-driven SSID monitor ----------

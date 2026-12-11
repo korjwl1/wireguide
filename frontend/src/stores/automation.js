@@ -35,6 +35,12 @@ export const AUTOMATION_POLL_MS = IS_MAC ? 2000 : 30000;
 // Slow cadence used while there is nothing to keep live.
 export const AUTOMATION_IDLE_POLL_MS = 30000;
 
+// windowVisible: false while the window is hidden (to the tray, or per
+// document.visibilityState). Other pollers, such as the Location Services
+// banner, pause on it. Tracked while automation polling runs, which is the
+// app's whole lifetime.
+export const windowVisible = writable(true);
+
 let timer = null;
 let service = null;
 let lastJSON = '';
@@ -135,6 +141,7 @@ function schedule() {
 }
 
 function onVisibility() {
+  windowVisible.set(!isHidden());
   if (!isHidden()) refreshAutomationPreview();
   else schedule();
 }
@@ -143,6 +150,7 @@ function onVisibility() {
 // the tray and refreshes immediately when it is shown again.
 export function setAutomationWindowVisible(visible) {
   windowHidden = !visible;
+  windowVisible.set(!isHidden());
   if (visible) refreshAutomationPreview();
   else schedule();
 }
@@ -159,6 +167,8 @@ export function startAutomationPolling(TunnelService) {
   service = TunnelService;
   generation++;
   wantFast = false;
+  // The window can already be hidden at start (e.g. launched to the tray).
+  windowVisible.set(!isHidden());
   refreshAutomationPreview();
   if (!timer) schedule();
   document.addEventListener('visibilitychange', onVisibility);
@@ -175,6 +185,7 @@ export function stopAutomationPolling() {
   service = null;
   lastJSON = '';
   windowHidden = false;
+  windowVisible.set(true);
   wantFast = false;
   rerun = false;
   lastStatus = null;

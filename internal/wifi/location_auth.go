@@ -1,6 +1,6 @@
 package wifi
 
-import "sync"
+import "sync/atomic"
 
 // Location Services authorization states reported to the GUI. Only the
 // GUI process may call LocationAuthorization: the helper runs as root and
@@ -21,9 +21,6 @@ const (
 	locationRawUnreported = -1
 	locationRawDisabled   = -2
 )
-
-// locationAuthRawFn is the platform read (stubbed in tests).
-var locationAuthRawFn = locationAuthorizationRaw
 
 // mapLocationAuthStatus converts a raw status into one of the Location*
 // strings. Unknown or unexpected values map to "unknown".
@@ -46,15 +43,17 @@ func mapLocationAuthStatus(raw int) string {
 
 // LocationAuthorization reports this process's Location Services status:
 // authorized / denied / restricted / not_determined / disabled, or unknown
-// before the first report and on non-macOS platforms. It reads a cached
-// value and makes no system call, so it is cheap to poll.
+// before the first report and on non-macOS platforms. It reads the last
+// reported value and makes no system call, so it is cheap to poll.
 func LocationAuthorization() string {
-	return mapLocationAuthStatus(locationAuthRawFn())
+	return mapLocationAuthStatus(int(locationAuthLast.Load()))
 }
 
 var (
-	locationAuthMu   sync.Mutex
-	locationAuthLast = locationRawUnreported
+	// locationAuthLast is the last raw status reported through
+	// noteLocationAuthStatus, or locationRawUnreported before the first
+	// report (always, in a process that never requests authorization).
+	locationAuthLast = newLocationAuthLast()
 	// locationGranted holds at most one pending grant signal. A grant that
 	// arrives before anyone receives stays buffered until the first receive.
 	locationGranted = make(chan struct{}, 1)
@@ -73,10 +72,7 @@ func LocationAuthorizationGranted() <-chan struct{} {
 // LocationAuthorizationGranted on a non-authorized -> authorized change.
 // It never blocks.
 func noteLocationAuthStatus(raw int) {
-	locationAuthMu.Lock()
-	prev := locationAuthLast
-	locationAuthLast = raw
-	locationAuthMu.Unlock()
+	prev := int(locationAuthLast.Swap(int32(raw)))
 	if prev == locationRawUnreported || !rawAuthorized(raw) || rawAuthorized(prev) {
 		return
 	}
@@ -87,3 +83,9 @@ func noteLocationAuthStatus(raw int) {
 }
 
 func rawAuthorized(raw int) bool { return raw == 3 || raw == 4 }
+
+func newLocationAuthLast() *atomic.Int32 {
+	v := new(atomic.Int32)
+	v.Store(locationRawUnreported)
+	return v
+}
