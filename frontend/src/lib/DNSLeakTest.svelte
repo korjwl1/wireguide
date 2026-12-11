@@ -54,8 +54,7 @@
 
   // dig/nslookup bypass split-DNS supplemental resolvers on macOS; Linux gets
   // the resolvectl equivalent, Windows nothing.
-  const uaPlatform = typeof navigator !== 'undefined' ? (navigator.platform || navigator.userAgent || '') : '';
-  const diagNote = diagNoteKey(uaPlatform);
+  const diagNote = diagNoteKey(globalThis.navigator?.userAgent || '');
 </script>
 
 <div class="dns-test">
