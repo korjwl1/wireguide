@@ -7,11 +7,19 @@ pushing a version tag. CI is triggered by pull requests or manual dispatch;
 a plain branch push does not run it, and the tag workflow packages/releases
 without rerunning the full test matrix.
 
-Align `internal/version/version.go`, `build/config.yml`, both macOS plists,
-Windows executable/installer/manifest/MSIX metadata, and Linux nfpm metadata
-with the new version. The release job rejects a tag whose application, NSIS
-or macOS bundle version differs. Numeric packaging fields omit any prerelease
-suffix; the application version retains it.
+The main branch ruleset requires the `Linux (test + package)`,
+`macOS (test)` and `Windows (test)` checks. Renaming one of these jobs breaks
+the ruleset; the `linux-status` job keeps the Linux name stable across the
+architecture matrix.
+
+Align the version in `internal/version/version.go`, `build/config.yml`,
+`build/darwin/Info.plist` and `Info.dev.plist`, `build/windows/info.json`,
+`wails.exe.manifest`, `nsis/wails_tools.nsh`, `msix/app_manifest.xml` and
+`msix/template.xml`, and `build/linux/nfpm/nfpm.yaml`. The `check-version`
+job compares only `version.go`, `wails_tools.nsh` and `Info.plist`'s
+`CFBundleShortVersionString` with the tag, so grep for the old version to
+catch the rest. Numeric packaging fields omit any prerelease suffix (MSIX
+uses four parts, `X.Y.Z.0`); the application version retains it.
 
 Add a dated entry to `CHANGELOG.md`. The release workflow uses the matching
 entry as its notes, with git-cliff as the fallback when no curated entry
@@ -25,7 +33,7 @@ Close related issues only when their implementation and verification support
 resolution; retain reports whose original failure or required hardware is
 still unverified.
 
-The auto-update verifier in `internal/update/checker.go` defends
+The auto-update verifier in `internal/update/signature.go` defends
 against a compromised GitHub account by verifying an Ed25519
 signature over `SHA256SUMS` with a public key embedded in the binary
 at compile time:
@@ -70,9 +78,12 @@ go run ./tools/updatesign gen -out ~/.wireguide/release-signing.key
 gh secret set UPDATE_SIGNING_KEY < ~/.wireguide/release-signing.key
 ```
 
-Older binaries built with `expectedPublicKey == ""` (all releases up
-to and including v0.3.1, and every dev build) skip verification and
-rely on SHA256 alone — they are unaffected by any of this.
+Builds without the production tag (`task dev`, `DEV=true`) skip
+Ed25519 verification and rely on SHA256 alone, as did releases up to
+and including v0.3.1. A `-tags production` build without `SIGN_PUBKEY`,
+such as a local `task build` or `task package`, logs
+`PRODUCTION BUILD WITHOUT SIGNING KEY` at startup and refuses every
+auto-update.
 
 ## 2. Signing a release
 
@@ -108,7 +119,7 @@ small and the manual cutover above is simpler to reason about.
 
 ## Implementation pointers
 
-- Verifier: `internal/update/checker.go` — `verifyChecksumSignature`
+- Verifier: `internal/update/signature.go` — `verifyChecksumSignature`
   (raw 64-byte `.sig`, hex pubkey, signature over the exact
   `SHA256SUMS` bytes); enforcement gate in
   `internal/update/require_signed_release.go` (`-tags production`).

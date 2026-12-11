@@ -14,7 +14,7 @@ still lack evidence; they also include Windows and unavailable hardware.
 
 Rule evaluation lives in `internal/helper/wifi_rules.go`
 (`reevaluateAutomation`); the rule model + engine live in
-`internal/wifi/automation.go` (`Evaluate`); rule data lives in
+`internal/automation/automation.go` (`Evaluate`/`EvaluateDetailed`); rule data lives in
 `Settings.Automation` (`internal/storage/settings.go`). Legacy
 `Settings.WifiRules` is migrated once on first read. The helper evaluates
 rules itself. Verify with the window open and after closing it to the tray.
@@ -28,10 +28,18 @@ the CLI (`wireguide ctl automation add/rm/rules`). The read-only preview
 gateway MAC, physical IPs) and each tunnel's decision — use it to check
 expectations without reading logs.
 
+Helper logs: macOS `sudo tail -f /var/log/wireguide-helper.log
+/var/log/wireguide-helper.stderr.log` (root-only, mode 0640); Windows only
+with `WIREGUIDE_HELPER_STDERR=1`, under the helper data directory; Linux has
+no helper log file. The in-app **Logs** view streams helper logs on every
+platform.
+
 Semantics reminder: rules are evaluated top to bottom, first matching
 concrete condition wins (a `none_match`/`else` rule is the fallback);
 order = priority, and a rule can connect OR disconnect regardless of how
-the tunnel was brought up.
+the tunnel was brought up — except while a manual override is latched for
+the current network. Negated (`is not`) rules hold until the input is known
+and the network has settled.
 
 ### Connect on a network (SSID)
 - [ ] Add `connect` when `ssid:<current-wifi>` for a tunnel with no manual
@@ -44,10 +52,11 @@ the tunnel was brought up.
 ### Disconnect on a specific network (gateway MAC)
 - [ ] On the target network, capture its gateway MAC (`ctl automation`
       shows `gateway-mac=`), add `disconnect` when `mac:<that-MAC>`.
-- [ ] Clear any manual On override; **Expected**: within a few seconds the
-      route-change trigger fires `automation: rule disconnect
-      reason=network-change` and the tunnel goes down. Verify the MAC
-      match is separator/case-insensitive (dash/upper-case forms match).
+- [ ] Clear any manual On override; **Expected**: helper log
+      `automation: rule disconnect ... reason=network-change` (macOS, within
+      a few seconds) or `reason=poll` (Windows/Linux, within 30s), and the
+      tunnel goes down. Verify the MAC match is separator/case-insensitive
+      (dash/upper-case forms match).
 
 ### Subnet condition + Ethernet
 - [ ] Add `disconnect` when `subnet:<your-current-CIDR>` for a connected
@@ -63,9 +72,9 @@ the tunnel was brought up.
 
 ### Rule edits without restart
 - [ ] Edit rules (GUI or `ctl automation add`) while connected to a
-      network. **Expected**: the change takes effect on the next trigger
-      (SSID change / route change / 30s poll) — the helper rereads
-      config.json each evaluation, no restart.
+      network. **Expected**: within ~2s the helper logs `automation rules
+      changed; re-evaluating` and applies the edit, no restart. Changing an
+      unrelated setting (theme) must not trigger it.
 
 ### Negative cases
 - [ ] A tunnel with NO rules is never auto-touched (connect it manually;
@@ -74,6 +83,73 @@ the tunnel was brought up.
       it doesn't crash or affect other rules.
 - [ ] Wi-Fi off / on Ethernet with only SSID rules — those rules simply
       don't match (SSID is empty); nothing happens.
+
+## Shared interface Address (issues #79, #86)
+
+Checked on macOS 26.3.1 (2026-12-11) with test tunnels whose peers do not
+exist. Windows and Linux share the same Go and frontend code.
+
+- [x] With tunnel A active, connect tunnel B with the same `Address` from the
+      CLI. **Expected**: `warning: active tunnel A uses the same Address: …`,
+      and B connects.
+- [x] Edit B: saving without changing `Address` shows no notice; changing it
+      shows "… shares Address … with A".
+- [x] Connect B from the tray. **Expected**: the tray does not connect; the
+      window shows the "Shared interface Address" dialog (GUI log `tray
+      connect has conflicts; asking in the window`). "Disconnect A and
+      Connect" stops A, then connects B. A second tray request while the
+      dialog is open is ignored. A tunnel without conflicts still connects
+      directly from the tray.
+- [ ] Route overlap only (no shared Address): the "Overlapping network
+      routes" dialog appears and Connect Anyway works.
+
+## DNS tools (issues #80, #87)
+
+- [x] Split-DNS tunnel (`DNS = <resolver>, ~domain`): `scutil --dns` shows a
+      resolver for the domain while connected and none after disconnecting.
+      The leak test (GUI and `ctl dnsleak`) reports the domain as registered.
+      A missing domain shows as not registered and `~local` as mDNS.
+- [x] Try a name in a split domain with an unreachable resolver: "No answer
+      within 3 s · routed to <resolver> (~domain)".
+- [ ] Try a name that resolves: addresses are listed with the resolver. An
+      unknown name shows "No addresses found"; an invalid one shows "Invalid
+      host name".
+- [ ] Point another resolver at the split domain: the test reports "other
+      resolver".
+- [ ] Full-DNS tunnel: "No DNS leak detected"; with a foreign resolver
+      answering, the leak is reported.
+
+## wireguard-go log rate limiting (issues #82, #89)
+
+- [x] Connect a tunnel whose endpoint is unreachable. **Expected**: the
+      first `[wg:<iface>] … Failed to send handshake initiation` warning is
+      logged with `component=wireguard-go iface=<iface>`. Identical lines
+      within 60 s are held back, and the next one carries
+      `suppressed_repeats=N`. A reconnect starts unlimited.
+
+## Helper restart recovery
+
+- [x] Stop the helper while the app runs (`Helper.Shutdown` over IPC, or
+      kill it). **Expected**: the GUI brings it back without an
+      administrator prompt, and the Logs view keeps streaming.
+- [ ] Repeat while a tunnel is connected: the tunnel list and statistics
+      resume, and wanted tunnels are restored (issue #44).
+- [ ] During the outage, Connect shows that the VPN service is
+      reconnecting.
+
+## Wi-Fi name and Location Services (macOS, issues #81, #88)
+
+Not yet run on a Mac with active Wi-Fi; tracked in issue #97.
+
+- [ ] For each state (not determined, denied, Location Services off,
+      restricted): the banner shows the matching text, and "Open Settings"
+      is absent for restricted. Granting permission hides the banner and
+      the SSID reaches the helper without a restart.
+- [ ] Hiding the window pauses the banner's polling; showing it re-checks.
+- [ ] After a helper restart, `ctl automation` shows the SSID again without
+      changing networks.
+- [ ] While permission is missing, `ctl automation` shows the SSID as
+      unknown and `is not` SSID rules hold.
 
 ## Endpoint loop protection (issue #49, macOS and Windows)
 
