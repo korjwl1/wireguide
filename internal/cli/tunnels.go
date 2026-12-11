@@ -195,24 +195,27 @@ func cmdConnect(args []string) int {
 		fmt.Fprintf(os.Stderr, "connect: no such tunnel %q: %v\n", name, err)
 		return 1
 	}
-	// Pre-connect conflict check — mirrors the GUI's warning-on-connect.
-	// Non-interactive: we warn and proceed (the GUI shows a dialog).
-	var allowedIPs []string
-	for _, p := range cfg.Peers {
-		allowedIPs = append(allowedIPs, p.AllowedIPs...)
-	}
-	if conflicts, cerr := diag.CheckConflicts(allowedIPs); cerr == nil {
-		for _, cf := range conflicts {
-			fmt.Fprintf(os.Stderr, "warning: routes overlap with %s (%s): %s\n",
-				cf.Owner, cf.InterfaceName, strings.Join(cf.OverlappingIPs, ", "))
-		}
-	}
 	c, err := dialHelper()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer c.Close()
+	// Pre-connect conflict check — mirrors the GUI's warning-on-connect
+	// (overlapping routes, and active tunnels sharing the Address).
+	// Non-interactive: we warn and proceed (the GUI shows a dialog).
+	var allowedIPs []string
+	for _, p := range cfg.Peers {
+		allowedIPs = append(allowedIPs, p.AllowedIPs...)
+	}
+	conflicts, cerr := diag.CheckConflicts(allowedIPs)
+	if cerr != nil {
+		conflicts = nil
+	}
+	conflicts = append(conflicts, cliAddressConflicts(c, store, name, cfg.Interface.Address)...)
+	for _, cf := range conflicts {
+		fmt.Fprintln(os.Stderr, conflictWarning(cf))
+	}
 	// Connect can take a while (handshake, route setup).
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -222,6 +225,40 @@ func cmdConnect(args []string) int {
 	}
 	fmt.Printf("connected %s\n", name)
 	return 0
+}
+
+// cliAddressConflicts reports the tunnels the helper has active (other than
+// name) that share an interface Address IP with addrs. Best-effort: nil if
+// the helper or the store cannot be read.
+func cliAddressConflicts(c *ipc.Client, store *storage.TunnelStore, name string, addrs []string) []diag.ConflictInfo {
+	if len(addrs) == 0 {
+		return nil
+	}
+	var resp ipc.ActiveTunnelsResponse
+	if err := c.Call(ipc.MethodActiveTunnels, nil, &resp); err != nil {
+		return nil
+	}
+	saved, err := store.Addresses()
+	if err != nil {
+		return nil
+	}
+	active := make(map[string][]string, len(resp.Names))
+	for _, n := range resp.Names {
+		if a, ok := saved[n]; ok && n != name {
+			active[n] = a
+		}
+	}
+	return diag.AddressConflicts(addrs, active)
+}
+
+// conflictWarning is the stderr line for one pre-connect conflict.
+func conflictWarning(cf diag.ConflictInfo) string {
+	if cf.Owner == diag.OwnerAddress {
+		return fmt.Sprintf("warning: active tunnel %s uses the same Address: %s",
+			cf.InterfaceName, strings.Join(cf.OverlappingIPs, ", "))
+	}
+	return fmt.Sprintf("warning: routes overlap with %s (%s): %s",
+		cf.Owner, cf.InterfaceName, strings.Join(cf.OverlappingIPs, ", "))
 }
 
 func cmdDisconnect(args []string) int {
