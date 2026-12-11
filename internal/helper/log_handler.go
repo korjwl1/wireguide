@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/korjwl1/wireguide/internal/ipc"
@@ -69,10 +68,12 @@ type broadcastHandler struct {
 	// BEFORE the Helper struct is fully constructed.
 	getBroadcaster func() func(method string, params interface{})
 
-	// attrs holds WithAttrs/WithGroup state so Handle can render them.
-	mu    sync.Mutex
-	attrs []slog.Attr
-	group string
+	// groups is the WithGroup prefix ("g1.g2.") for attrs added after it;
+	// attrs is the pre-rendered WithAttrs text (" g1.k=v ..."). The
+	// viewer line is flat, so a group shows as dotted key prefixes, the
+	// same way the text handler writes the helper log.
+	groups string
+	attrs  string
 }
 
 func newBroadcastHandler(levelVar *slog.LevelVar, getBroadcaster func() func(string, interface{}), dataDir string) *broadcastHandler {
@@ -104,17 +105,13 @@ func (h *broadcastHandler) Handle(ctx context.Context, r slog.Record) error {
 	// elsewhere).
 	_ = h.stderr.Handle(ctx, r)
 
-	// Render the same record as a single flat string for the viewer.
+	// Render the same record as a single flat string for the viewer:
+	// WithAttrs-captured attrs first, then record-local attrs.
 	var b strings.Builder
 	b.WriteString(r.Message)
-	// Append WithAttrs-captured attrs first, then record-local attrs.
-	h.mu.Lock()
-	for _, a := range h.attrs {
-		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value.Any())
-	}
-	h.mu.Unlock()
+	b.WriteString(h.attrs)
 	r.Attrs(func(a slog.Attr) bool {
-		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value.Any())
+		appendAttr(&b, h.groups, a)
 		return true
 	})
 	if r.PC != 0 {
@@ -125,10 +122,12 @@ func (h *broadcastHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 
 	entry := ipc.LogEntry{
-		Time:    r.Time.UTC().Format(time.RFC3339Nano),
 		Level:   strings.ToLower(r.Level.String()),
 		Source:  "helper",
 		Message: b.String(),
+	}
+	if !r.Time.IsZero() {
+		entry.Time = r.Time.UTC().Format(time.RFC3339Nano)
 	}
 
 	if bc := h.getBroadcaster(); bc != nil {
@@ -137,29 +136,55 @@ func (h *broadcastHandler) Handle(ctx context.Context, r slog.Record) error {
 	return nil
 }
 
-func (h *broadcastHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	h.mu.Lock()
-	combined := make([]slog.Attr, 0, len(h.attrs)+len(attrs))
-	combined = append(combined, h.attrs...)
-	combined = append(combined, attrs...)
-	h.mu.Unlock()
-	return &broadcastHandler{
-		levelVar:       h.levelVar,
-		stderr:         h.stderr.WithAttrs(attrs),
-		getBroadcaster: h.getBroadcaster,
-		attrs:          combined,
-		group:          h.group,
+// appendAttr writes a as " prefix+key=value", flattening groups into
+// dotted keys. Following the slog.Handler rules, values are resolved, an
+// attr whose key and value are both zero is dropped, a group with no
+// attrs is dropped, and a group with an empty key is inlined.
+func appendAttr(b *strings.Builder, prefix string, a slog.Attr) {
+	a.Value = a.Value.Resolve()
+	if a.Equal(slog.Attr{}) {
+		return
 	}
+	if a.Value.Kind() == slog.KindGroup {
+		if a.Key != "" {
+			prefix += a.Key + "."
+		}
+		for _, ga := range a.Value.Group() {
+			appendAttr(b, prefix, ga)
+		}
+		return
+	}
+	fmt.Fprintf(b, " %s%s=%v", prefix, a.Key, a.Value.Any())
+}
+
+func (h *broadcastHandler) clone() *broadcastHandler {
+	c := *h
+	return &c
+}
+
+func (h *broadcastHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	if len(attrs) == 0 {
+		return h
+	}
+	c := h.clone()
+	c.stderr = h.stderr.WithAttrs(attrs)
+	var b strings.Builder
+	b.WriteString(h.attrs)
+	for _, a := range attrs {
+		appendAttr(&b, h.groups, a)
+	}
+	c.attrs = b.String()
+	return c
 }
 
 func (h *broadcastHandler) WithGroup(name string) slog.Handler {
-	return &broadcastHandler{
-		levelVar:       h.levelVar,
-		stderr:         h.stderr.WithGroup(name),
-		getBroadcaster: h.getBroadcaster,
-		attrs:          h.attrs,
-		group:          name,
+	if name == "" {
+		return h
 	}
+	c := h.clone()
+	c.stderr = h.stderr.WithGroup(name)
+	c.groups = h.groups + name + "."
+	return c
 }
 
 // parseLevel maps a user-facing string ("debug", "info", ...) to slog.Level.
