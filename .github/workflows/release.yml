@@ -57,18 +57,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: '.nvmrc'
 
       - name: Install wails3 + task
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@v3.54.0
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
       - name: Build .app bundle (ad-hoc signed)
@@ -111,11 +111,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: '.nvmrc'
 
@@ -123,7 +123,7 @@ jobs:
         shell: pwsh
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@v3.54.0
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
           # Append, don't overwrite — PATH already has system entries.
           "$env:USERPROFILE\go\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
@@ -261,11 +261,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: '.nvmrc'
 
@@ -277,7 +277,7 @@ jobs:
       - name: Install wails3 + task
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@v3.54.0
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
       - name: Build native Linux binary
@@ -362,7 +362,7 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
 
@@ -423,7 +423,7 @@ jobs:
           PY
 
       - name: Publish release
-        uses: softprops/action-gh-release@v3.0.3
+        uses: softprops/action-gh-release@v3.0.5
         with:
           files: artifacts/*
           draft: false

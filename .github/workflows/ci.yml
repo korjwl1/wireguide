@@ -26,11 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -44,7 +44,7 @@ jobs:
       - name: Install pinned build tools
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@v3.54.0
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
       # main.go embeds frontend/dist, so the frontend must exist before any
@@ -161,11 +161,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -182,7 +182,7 @@ jobs:
       - name: Install pinned build tools
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
-          go install github.com/go-task/task/v3/cmd/task@v3.54.0
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
       - name: Test and vet
@@ -202,11 +202,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -240,7 +240,7 @@ jobs:
       - name: Check reachable Go vulnerabilities
         shell: pwsh
         run: |
-          go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows application and installer
@@ -248,7 +248,7 @@ jobs:
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go install github.com/go-task/task/v3/cmd/task@v3.54.0
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           choco install nsis -y --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
