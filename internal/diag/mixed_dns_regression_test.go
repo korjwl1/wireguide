@@ -22,7 +22,7 @@ func TestMixedDNSDefaultCannotBorrowSupplementalServerOwnership(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	r := RunDNSLeakTestForTunnels([][]string{{"10.0.0.53"}, {"127.0.0.1", "~corp.example"}})
-	if !r.Leaked || r.Error != "" {
+	if !r.Leaked || r.Error != "" || len(r.MissingMatchDomains) != 0 {
 		t.Fatalf("default LAN resolver masked by supplemental ownership: %+v", r)
 	}
 	r = RunDNSLeakTestForTunnels([][]string{{"10.0.0.53"}, {"127.0.0.1", "~missing.example"}})
@@ -49,7 +49,7 @@ func TestSupplementalServerIsNotProbedAsDefaultResolver(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	r := RunDNSLeakTestForTunnels([][]string{{"127.0.0.1"}, {"10.1.0.53", "~corp.example"}})
-	if r.Leaked || r.Error != "" {
+	if r.Leaked || r.Error != "" || len(r.MissingMatchDomains) != 0 {
 		t.Fatalf("valid mixed configuration rejected: %+v", r)
 	}
 }

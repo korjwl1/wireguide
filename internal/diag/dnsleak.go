@@ -30,8 +30,9 @@ type DNSLeakResult struct {
 	// default system resolvers are expected there, so they are not leaks.
 	SplitMode           bool     `json:"split_mode,omitempty"`
 	MissingMatchDomains []string `json:"missing_match_domains,omitempty"`
-	// Domains has one row per split-DNS domain: which resolver (if any) the
-	// system routes it to. Derived from the same check as MissingMatchDomains.
+	// Domains has one row per split-DNS domain: whether the tunnel's resolver
+	// owns it and, when it does not, the other nameserver (or mDNS) that
+	// serves it. Derived from the same check as MissingMatchDomains.
 	Domains []DomainCheck `json:"domains,omitempty"`
 }
 

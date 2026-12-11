@@ -188,7 +188,12 @@ func runSplitDNSCheck(ctx context.Context, result *DNSLeakResult, p domain.DNSEn
 
 func runSplitDNSChecks(ctx context.Context, result *DNSLeakResult, plans []domain.DNSEntries) *DNSLeakResult {
 	if runtime.GOOS != "darwin" {
-		result.Error = "split DNS configuration verification is unavailable on this platform"
+		const unavailable = "split DNS configuration verification is unavailable on this platform"
+		if result.Error != "" {
+			result.Error += "; " + unavailable
+		} else {
+			result.Error = unavailable
+		}
 		return result
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -451,6 +451,14 @@ export class DomainCheck {
              */
             this["mdns"] = undefined;
         }
+        if (!("state" in $$source)) {
+            /**
+             * State is diag.DomainCheck.State(): registered, other, mdns or absent.
+             * @member
+             * @type {string}
+             */
+            this["state"] = "";
+        }
 
         Object.assign(this, $$source);
     }

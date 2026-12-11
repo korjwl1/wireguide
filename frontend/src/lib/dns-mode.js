@@ -79,13 +79,12 @@ export function domainLabel(d) {
   return d.search ? d.domain : '~' + d.domain;
 }
 
-// domainState mirrors diag.DomainCheck.State: 'registered' (tunnel resolver
-// owns it), 'other' (another nameserver serves it), 'mdns' (only multicast
-// DNS serves it, macOS "local") or 'absent' (no supplemental resolver).
+// domainState is the backend's classification (diag.DomainCheck.State):
+// 'registered' (tunnel resolver owns it), 'other' (another nameserver serves
+// it), 'mdns' (only multicast DNS serves it, macOS "local") or 'absent' (no
+// supplemental resolver).
 export function domainState(d) {
-  if (d.registered) return 'registered';
-  if (d.resolver) return 'other';
-  return d.mdns ? 'mdns' : 'absent';
+  return d.state || 'absent';
 }
 
 // domainBadgeKey: i18n key of a domain row's badge, one per domainState.
