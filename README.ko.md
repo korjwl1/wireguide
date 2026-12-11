@@ -89,7 +89,7 @@ PolicyKit을 통해 필요할 때만 기동됩니다.
 
 ```bash
 brew install go node
-go install github.com/go-task/task/v3/cmd/task@v3.54.0
+go install github.com/go-task/task/v3/cmd/task@v3.55.0
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 
 task build
@@ -175,7 +175,7 @@ graph LR
 
 | 구성 요소 | 기술 |
 |-----------|------|
-| 언어 | Go 1.26.10+ |
+| 언어 | Go 1.26.12+ |
 | GUI | [Wails v3](https://wails.io) |
 | 프론트엔드 | Svelte + Vite |
 | WireGuard | [wireguard-go](https://git.zx2c4.com/wireguard-go) + [wgctrl-go](https://github.com/WireGuard/wgctrl-go) |
