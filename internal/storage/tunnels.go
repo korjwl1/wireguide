@@ -127,6 +127,7 @@ func (s *TunnelStore) Delete(name string) error {
 		return err
 	}
 	defer unlock()
+	defer s.forgetAddresses(name)
 
 	err = s.root.Remove(name + ".conf")
 	if err != nil && !os.IsNotExist(err) {
@@ -153,6 +154,8 @@ func (s *TunnelStore) Rename(oldName, newName string) error {
 		return err
 	}
 	defer unlock()
+	defer s.forgetAddresses(newName)
+	defer s.forgetAddresses(oldName)
 
 	if filepath.Base(oldName) != oldName || oldName == "." || oldName == ".." {
 		return fmt.Errorf("invalid old tunnel name %q", oldName)

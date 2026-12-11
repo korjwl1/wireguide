@@ -61,6 +61,24 @@ func TestTunnelStoreAddresses(t *testing.T) {
 		t.Fatalf("unchanged mtime/size must hit the cache: %v", got)
 	}
 
+	// Another process writes the way atomicfile does (temp file + rename),
+	// with the same size and modification time: a different file, so it is
+	// parsed again even where timestamps are too coarse to show the change.
+	cfg.Interface.Address = []string{"10.0.0.7/32"}
+	tmp := filepath.Join(dir, "beta.conf.tmp")
+	if err := os.WriteFile(tmp, []byte(config.Serialize(cfg)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tmp, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Addresses(); got["beta"][0] != "10.0.0.7/32" {
+		t.Fatalf("replaced file served stale: %v", got)
+	}
+
 	// A save by this process is never served stale, even within the
 	// filesystem's timestamp granularity.
 	saveWithAddress(t, s, "beta", "10.0.0.6/32")

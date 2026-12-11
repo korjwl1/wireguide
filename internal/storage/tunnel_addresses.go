@@ -3,16 +3,21 @@ package storage
 import (
 	"os"
 	"strings"
-	"time"
 )
 
 // addressEntry is the cached [Interface] Address list of one tunnel file,
-// valid while the file keeps the modification time and size it had when it
-// was parsed.
+// valid while it is the same file (os.SameFile: inode or file index) with
+// the modification time, size and mode it had when it was parsed. Writes go
+// through atomicfile's rename, so a rewrite by another process replaces the
+// file even when the timestamp granularity hides the change.
 type addressEntry struct {
-	modTime time.Time
-	size    int64
-	addrs   []string
+	info  os.FileInfo
+	addrs []string
+}
+
+func (e addressEntry) matches(info os.FileInfo) bool {
+	return e.info.Size() == info.Size() && e.info.ModTime().Equal(info.ModTime()) &&
+		e.info.Mode() == info.Mode() && os.SameFile(e.info, info)
 }
 
 // Addresses returns the [Interface] Address list of every saved tunnel,
@@ -63,7 +68,7 @@ func (s *TunnelStore) Addresses() (map[string][]string, error) {
 		if err != nil {
 			continue
 		}
-		if c, ok := cache[name]; ok && c.size == info.Size() && c.modTime.Equal(info.ModTime()) {
+		if c, ok := cache[name]; ok && c.matches(info) {
 			out[name] = c.addrs
 			fresh[name] = c
 			continue
@@ -73,7 +78,7 @@ func (s *TunnelStore) Addresses() (map[string][]string, error) {
 			continue
 		}
 		out[name] = cfg.Interface.Address
-		fresh[name] = addressEntry{modTime: info.ModTime(), size: info.Size(), addrs: cfg.Interface.Address}
+		fresh[name] = addressEntry{info: info, addrs: cfg.Interface.Address}
 	}
 
 	// Replacing the map drops deleted tunnels. A concurrent call may
