@@ -50,10 +50,7 @@ export function tryFailure(tr, r) {
     case 'invalid_name': return tr('tools.dns_try_invalid_name');
     case 'not_found': return tr('tools.dns_try_not_found');
     case 'timeout': return tr('tools.dns_try_timeout', { seconds: tryTimeoutSeconds(r) });
-    default:
-      if (r.not_found) return tr('tools.dns_try_not_found');
-      if (r.timed_out) return tr('tools.dns_try_timeout', { seconds: tryTimeoutSeconds(r) });
-      return tr('tools.dns_try_failed');
+    default: return tr('tools.dns_try_failed');
   }
 }
 

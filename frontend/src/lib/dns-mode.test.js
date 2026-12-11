@@ -32,9 +32,9 @@ test('tryVia and tryFailure', () => {
   assert.equal(tryVia(tr, { resolver: '10.66.66.1', match_domain: 'corp.example' }),
     'tools.dns_try_via_domain{"resolver":"10.66.66.1","domain":"corp.example"}');
   assert.equal(tryVia(tr, { match_domain: 'local' }), 'tools.dns_try_via_domain_only{"domain":"local"}');
-  assert.equal(tryFailure(tr, { error_code: 'not_found', not_found: true }), 'tools.dns_try_not_found');
-  assert.equal(tryFailure(tr, { error_code: 'timeout', timed_out: true, timeout_ms: 3000 }), 'tools.dns_try_timeout{"seconds":"3"}');
-  assert.equal(tryFailure(tr, { timed_out: true, timeout_ms: 2500 }), 'tools.dns_try_timeout{"seconds":"2.5"}');
+  assert.equal(tryFailure(tr, { error_code: 'not_found' }), 'tools.dns_try_not_found');
+  assert.equal(tryFailure(tr, { error_code: 'timeout', timeout_ms: 3000 }), 'tools.dns_try_timeout{"seconds":"3"}');
+  assert.equal(tryFailure(tr, { error_code: 'timeout', timeout_ms: 2500 }), 'tools.dns_try_timeout{"seconds":"2.5"}');
   assert.equal(tryFailure(tr, { error_code: 'invalid_name' }), 'tools.dns_try_invalid_name');
   // Raw backend English never reaches the UI.
   assert.equal(tryFailure(tr, { error_code: 'lookup_failed', error: 'boom' }), 'tools.dns_try_failed');

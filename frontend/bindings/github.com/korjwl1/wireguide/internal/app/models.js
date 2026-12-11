@@ -574,20 +574,6 @@ export class ResolveResult {
              */
             this["match_domain"] = undefined;
         }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {boolean | undefined}
-             */
-            this["not_found"] = undefined;
-        }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {boolean | undefined}
-             */
-            this["timed_out"] = undefined;
-        }
         if (!("timeout_ms" in $$source)) {
             /**
              * @member

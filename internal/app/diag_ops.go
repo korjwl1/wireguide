@@ -31,8 +31,6 @@ type ResolveResult struct {
 	Addrs       []string `json:"addrs,omitempty"`
 	Resolver    string   `json:"resolver,omitempty"`
 	MatchDomain string   `json:"match_domain,omitempty"`
-	NotFound    bool     `json:"not_found,omitempty"`
-	TimedOut    bool     `json:"timed_out,omitempty"`
 	TimeoutMs   int64    `json:"timeout_ms"`
 	DurationMs  float64  `json:"duration_ms"`
 	Error       string   `json:"error,omitempty"`
@@ -125,7 +123,7 @@ func (s *TunnelService) ResolveHost(name string) *ResolveResult {
 	r := diag.Resolve(s.lifetimeContext(), name)
 	return &ResolveResult{
 		Name: r.Name, Addrs: r.Addrs, Resolver: r.Resolver, MatchDomain: r.MatchDomain,
-		NotFound: r.NotFound, TimedOut: r.TimedOut, TimeoutMs: r.TimeoutMs, DurationMs: r.DurationMs,
+		TimeoutMs: r.TimeoutMs, DurationMs: r.DurationMs,
 		Error: r.Error, ErrorCode: r.ErrorCode,
 	}
 }
