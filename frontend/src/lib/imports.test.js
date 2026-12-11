@@ -67,7 +67,7 @@ test('warningText renders the bounded "and N more" form', () => {
 
 test('duplicate-Address strings exist in every language', () => {
   const want = [['lint', 'address_shared'], ['lint', 'address_shared_more'], ['app', 'imported_with_warning'], ['conflict', 'address_title'],
-    ['conflict', 'same_address'], ['conflict', 'address_message'], ['conflict', 'disconnect_and_connect'],
+    ['conflict', 'same_address'], ['conflict', 'address_message'], ['conflict', 'address_message_many'], ['conflict', 'disconnect_and_connect'],
     ['conflict', 'disconnect_failed']];
   for (const l of ['en', 'ko', 'ja', 'zh', 'es']) {
     const d = load(l);

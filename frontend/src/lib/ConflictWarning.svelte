@@ -52,7 +52,7 @@
       <p class="warning-text">{$t('conflict.message')}</p>
     {/if}
     {#if addressConflicts.length > 0}
-      <p class="warning-text">{$t('conflict.address_message')}</p>
+      <p class="warning-text">{$t(addressConflicts.length > 1 ? 'conflict.address_message_many' : 'conflict.address_message')}</p>
     {/if}
 
     <div class="modal-footer">
