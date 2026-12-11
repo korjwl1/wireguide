@@ -258,7 +258,13 @@ func installAndLoadDaemon(ctx context.Context, args Args) error {
 	if disabled := checkDaemonEnabled(ctx); disabled != nil {
 		return disabled
 	}
-	return fmt.Errorf("%w\nHelper state: %s. Check %s and %s and System Settings > General > Login Items & Extensions; allow WireGuide if macOS has blocked it", err, daemonStateSummary(ctx), logrotate.HelperLogPath, logrotate.HelperStderrPath)
+	return fmt.Errorf("%w\nHelper state: %s. %s", err, daemonStateSummary(ctx), installFailureHint())
+}
+
+// installFailureHint tells the user where to look after a failed start. The
+// helper logs are root:wheel 0640, so reading them needs sudo.
+func installFailureHint() string {
+	return fmt.Sprintf("Read the logs with `sudo tail -n 200 %s %s`, then check System Settings > General > Login Items & Extensions; allow WireGuide if macOS has blocked it", logrotate.HelperLogPath, logrotate.HelperStderrPath)
 }
 
 // daemonOps are the external effects of a start attempt, injectable so the

@@ -198,7 +198,7 @@ func runSplitDNSChecks(ctx context.Context, result *DNSLeakResult, plans []domai
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	blocks, err := readScutilDNS(cctx)
+	blocks, err := scutilDNSReader(cctx)
 	if err != nil {
 		result.Error = err.Error()
 		return result
@@ -286,7 +286,7 @@ func RunDNSLeakTestForTunnels(perTunnel [][]string) *DNSLeakResult {
 	if hasGlobal && runtime.GOOS == "darwin" {
 		// One OS snapshot: supplemental resolvers must never expand the set of
 		// allowed DEFAULT resolvers, even when both share the same server IP.
-		blocks, err := readScutilDNS(ctx)
+		blocks, err := scutilDNSReader(ctx)
 		if err != nil {
 			return &DNSLeakResult{Error: err.Error()}
 		}

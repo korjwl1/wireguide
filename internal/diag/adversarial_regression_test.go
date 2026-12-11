@@ -3,8 +3,6 @@ package diag
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -13,7 +11,7 @@ func TestAuditResolverEnumerationFailureIsNotSuccess(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("fake scutil is macOS specific")
 	}
-	t.Setenv("PATH", t.TempDir())
+	stubScutil(t, func(context.Context) ([]scutilResolver, error) { return nil, errors.New("scutil --dns: exit status 1") })
 	result := RunDNSLeakTestContext(context.Background(), []string{"9.9.9.9"})
 	if result.Error == "" {
 		t.Fatalf("resolver enumeration failed but diagnostic returned success: %+v", result)
@@ -23,13 +21,15 @@ func TestAuditMixedDNSDoesNotMaskFailedGlobalCheck(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("fake scutil is macOS specific")
 	}
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "called")
-	script := "#!/bin/sh\nif [ ! -f '" + marker + "' ]; then\n : > '" + marker + "'\n exit 1\nfi\n/bin/cat <<'DNS'\nDNS configuration\nresolver #1\n domain : corp.example\n nameserver[0] : 10.1.0.53\nDNS\n"
-	if err := os.WriteFile(filepath.Join(dir, "scutil"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
+	// The first read (the global check) fails; later reads succeed.
+	calls := 0
+	stubScutil(t, func(context.Context) ([]scutilResolver, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("scutil --dns: exit status 1")
+		}
+		return parseScutilDNS("DNS configuration\nresolver #1\n domain : corp.example\n nameserver[0] : 10.1.0.53\n"), nil
+	})
 	result := RunDNSLeakTestForTunnels([][]string{{"9.9.9.9"}, {"10.1.0.53", "~corp.example"}})
 	if result.Error == "" {
 		t.Fatalf("mixed mode returned success after the global enumeration failed: %+v", result)

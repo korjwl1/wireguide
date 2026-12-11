@@ -44,7 +44,7 @@ func epochRPCServiceWithStatus(t *testing.T, status func() ConnectionStatus, dis
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	return NewTunnelService(nil, storage.NewSettingsStore(t.TempDir()), storage.NewHistoryStore(t.TempDir()), ipc.NewClientHolder(client))
+	return NewTunnelService(nil, storage.NewSettingsStore(t.TempDir()), newTestHistoryStore(t), ipc.NewClientHolder(client))
 }
 
 func TestCounterEpochShutdownAndDisconnectSnapshots(t *testing.T) {

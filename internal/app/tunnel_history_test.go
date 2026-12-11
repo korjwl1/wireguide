@@ -2,13 +2,10 @@ package app
 
 import (
 	"testing"
-
-	"github.com/korjwl1/wireguide/internal/storage"
 )
 
 func TestClosedHistoryIgnoresLateStatus(t *testing.T) {
-	h := storage.NewHistoryStore(t.TempDir())
-	defer h.Flush()
+	h := newTestHistoryStore(t)
 	s := &TunnelService{historyStore: h}
 	s.CloseHistorySessions("app_quit")
 	s.ReconcileHistoryFromStatus([]string{"late-status"}, nil, nil, "")

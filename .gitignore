@@ -44,3 +44,5 @@ build/darwin/Assets.car
 # Helper debugging artifacts (stderr captures from `task build DEV=true`
 # launches with WIREGUIDE_HELPER_STDERR=1). Repo-relative, throwaway.
 debug-logs/
+/wireguide
+/wireguide.exe

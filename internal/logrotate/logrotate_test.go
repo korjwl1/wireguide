@@ -37,8 +37,8 @@ func TestWriterRotatesAndCapsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
-		t.Errorf("mode = %v, want 0644", fi.Mode().Perm())
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode = %v, want 0640", fi.Mode().Perm())
 	}
 }
 
@@ -81,5 +81,53 @@ func TestOpenKeepsSmallExistingLog(t *testing.T) {
 func TestOpenRejectsBadLimits(t *testing.T) {
 	if _, err := Open(filepath.Join(t.TempDir(), "x"), 0, 1); err == nil {
 		t.Error("expected error")
+	}
+}
+
+func TestOpenTightensExistingLogModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are not meaningful on Windows")
+	}
+	p := filepath.Join(t.TempDir(), "h.log")
+	for _, name := range []string{"", ".1", ".3"} {
+		if err := os.WriteFile(p+name, []byte("old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := Open(p, 100, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for _, name := range []string{"", ".1", ".3"} {
+		fi, err := os.Stat(p + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o640 {
+			t.Errorf("%q mode = %v, want 0640", name, fi.Mode().Perm())
+		}
+	}
+}
+
+func TestRestrictTightensExistingFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are not meaningful on Windows")
+	}
+	p := filepath.Join(t.TempDir(), "stderr.log")
+	Restrict(p) // missing file: no-op, no file created
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("Restrict created a missing file: %v", err)
+	}
+	if err := os.WriteFile(p, []byte("panic\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	Restrict(p)
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode = %v, want 0640", fi.Mode().Perm())
 	}
 }

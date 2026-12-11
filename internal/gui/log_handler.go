@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/korjwl1/wireguide/internal/ipc"
+	"github.com/korjwl1/wireguide/internal/logfmt"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -27,10 +28,23 @@ import (
 type guiLogHandler struct {
 	levelVar *slog.LevelVar
 	stderr   slog.Handler
-	app      *application.App // may be nil before Wails finishes bootstrap
+	// state is shared by every handler derived with WithAttrs/WithGroup,
+	// so binding the app once reaches loggers created before the bind.
+	state *guiLogState
 
-	mu    sync.Mutex
-	attrs []slog.Attr
+	// groups is the WithGroup prefix ("g1.g2.") for attrs added after it;
+	// attrs is the pre-rendered WithAttrs text (" g1.k=v ..."). The
+	// viewer line is flat, so a group shows as dotted key prefixes, the
+	// same way the text handler writes to stderr.
+	groups string
+	attrs  string
+}
+
+// guiLogState is where viewer entries go: emit once the Wails app is bound,
+// pending before that.
+type guiLogState struct {
+	mu   sync.Mutex
+	emit func(ipc.LogEntry) // nil before Wails finishes bootstrap
 	// pending buffers records emitted before bindAppToLogHandler so
 	// the user-visible log viewer doesn't miss the entire bootstrap
 	// (helper spawn, ensureHelper, version checks). Flushed on bind;
@@ -49,9 +63,9 @@ const pendingCap = 1000
 
 var guiLogLevel = new(slog.LevelVar)
 
-// guiLogHandlerRef is shared so SetApp() can wire up the Wails app after
-// bootstrap finishes. Until then, log records only hit stderr (and are
-// lost to the viewer, which matches reality — the viewer isn't up yet).
+// guiLogRef is shared so bindAppToLogHandler can wire up the Wails app
+// after bootstrap finishes. Until then, viewer entries are buffered in
+// its state's pending list.
 var (
 	guiLogRefMu sync.Mutex
 	guiLogRef   *guiLogHandler
@@ -64,14 +78,15 @@ func installGUILogHandler() {
 		Level:     guiLogLevel,
 		AddSource: true,
 	})
-	h := &guiLogHandler{
-		levelVar: guiLogLevel,
-		stderr:   stderr,
-	}
+	h := newGUILogHandler(guiLogLevel, stderr)
 	guiLogRefMu.Lock()
 	guiLogRef = h
 	guiLogRefMu.Unlock()
 	slog.SetDefault(slog.New(h))
+}
+
+func newGUILogHandler(levelVar *slog.LevelVar, stderr slog.Handler) *guiLogHandler {
+	return &guiLogHandler{levelVar: levelVar, stderr: stderr, state: &guiLogState{}}
 }
 
 // bindAppToLogHandler tells the handler about the Wails app so subsequent
@@ -84,13 +99,31 @@ func bindAppToLogHandler(app *application.App) {
 	if guiLogRef == nil {
 		return
 	}
-	guiLogRef.mu.Lock()
-	guiLogRef.app = app
-	pending := guiLogRef.pending
-	guiLogRef.pending = nil
-	guiLogRef.mu.Unlock()
+	guiLogRef.state.bind(func(entry ipc.LogEntry) { app.Event.Emit("log", entry) })
+}
+
+// bind starts emitting entries and replays the ones buffered before it.
+func (s *guiLogState) bind(emit func(ipc.LogEntry)) {
+	s.mu.Lock()
+	s.emit = emit
+	pending := s.pending
+	s.pending = nil
+	s.mu.Unlock()
 	for _, entry := range pending {
-		app.Event.Emit("log", entry)
+		emit(entry)
+	}
+}
+
+// send emits entry, or buffers it while the app is not bound yet.
+func (s *guiLogState) send(entry ipc.LogEntry) {
+	s.mu.Lock()
+	emit := s.emit
+	if emit == nil && len(s.pending) < pendingCap {
+		s.pending = append(s.pending, entry)
+	}
+	s.mu.Unlock()
+	if emit != nil {
+		emit(entry)
 	}
 }
 
@@ -120,16 +153,12 @@ func (h *guiLogHandler) Enabled(_ context.Context, l slog.Level) bool {
 func (h *guiLogHandler) Handle(ctx context.Context, r slog.Record) error {
 	_ = h.stderr.Handle(ctx, r)
 
+	// WithAttrs-captured attrs first, then record-local attrs.
 	var b strings.Builder
 	b.WriteString(r.Message)
-	h.mu.Lock()
-	for _, a := range h.attrs {
-		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value.Any())
-	}
-	app := h.app
-	h.mu.Unlock()
+	b.WriteString(h.attrs)
 	r.Attrs(func(a slog.Attr) bool {
-		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value.Any())
+		logfmt.AppendAttr(&b, h.groups, a)
 		return true
 	})
 	if r.PC != 0 {
@@ -140,48 +169,43 @@ func (h *guiLogHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 
 	entry := ipc.LogEntry{
-		Time:    r.Time.UTC().Format(time.RFC3339Nano),
 		Level:   strings.ToLower(r.Level.String()),
 		Source:  "gui",
 		Message: b.String(),
 	}
-	if app != nil {
-		app.Event.Emit("log", entry)
-	} else {
-		// App not bound yet — buffer for replay so the bootstrap
-		// records actually reach the log viewer.
-		h.mu.Lock()
-		if len(h.pending) < pendingCap {
-			h.pending = append(h.pending, entry)
-		}
-		h.mu.Unlock()
+	if !r.Time.IsZero() {
+		entry.Time = r.Time.UTC().Format(time.RFC3339Nano)
 	}
+	h.state.send(entry)
 	return nil
 }
 
+func (h *guiLogHandler) clone() *guiLogHandler {
+	c := *h
+	return &c
+}
+
 func (h *guiLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	h.mu.Lock()
-	combined := make([]slog.Attr, 0, len(h.attrs)+len(attrs))
-	combined = append(combined, h.attrs...)
-	combined = append(combined, attrs...)
-	app := h.app
-	h.mu.Unlock()
-	return &guiLogHandler{
-		levelVar: h.levelVar,
-		stderr:   h.stderr.WithAttrs(attrs),
-		app:      app,
-		attrs:    combined,
+	if len(attrs) == 0 {
+		return h
 	}
+	c := h.clone()
+	c.stderr = h.stderr.WithAttrs(attrs)
+	var b strings.Builder
+	b.WriteString(h.attrs)
+	for _, a := range attrs {
+		logfmt.AppendAttr(&b, h.groups, a)
+	}
+	c.attrs = b.String()
+	return c
 }
 
 func (h *guiLogHandler) WithGroup(name string) slog.Handler {
-	h.mu.Lock()
-	app := h.app
-	h.mu.Unlock()
-	return &guiLogHandler{
-		levelVar: h.levelVar,
-		stderr:   h.stderr.WithGroup(name),
-		app:      app,
-		attrs:    h.attrs,
+	if name == "" {
+		return h
 	}
+	c := h.clone()
+	c.stderr = h.stderr.WithGroup(name)
+	c.groups = h.groups + name + "."
+	return c
 }

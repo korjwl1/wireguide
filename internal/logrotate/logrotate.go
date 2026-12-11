@@ -6,8 +6,24 @@ package logrotate
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 )
+
+// fileMode is the mode of the live log and its rotated siblings: owner
+// read/write, group read, nothing for others, like the helper's other
+// data. On macOS /var/log files get group wheel, so only root reads them.
+const fileMode os.FileMode = 0o640
+
+// Restrict tightens an existing log file that this package does not write,
+// such as launchd's capture of the helper's stderr or the opt-in raw stderr
+// file, to the same 0640 mode. Those files can hold panic stacks. A missing
+// file is left alone; Windows is skipped, where the mode means little.
+func Restrict(path string) {
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(path, fileMode)
+	}
+}
 
 // Writer is an io.WriteCloser that appends to Path and rotates by size:
 // Path -> Path.1 -> ... -> Path.<MaxFiles>; the oldest is dropped. Rotation
@@ -28,15 +44,21 @@ type Writer struct {
 	size int64
 }
 
-// Open opens (creating if needed, mode 0644, O_APPEND) the log at path. If an
+// Open opens (creating if needed, mode 0640, O_APPEND) the log at path. If an
 // existing file is already larger than maxBytes it is rotated immediately:
 // it is kept, whole, as the .1 sibling (not truncated) and ages out as later
-// rotations shift it up.
+// rotations shift it up. Existing files from older builds, which used 0644,
+// are tightened to 0640 (not on Windows, where the mode means little).
 func Open(path string, maxBytes int64, maxFiles int) (*Writer, error) {
 	if maxBytes <= 0 || maxFiles < 1 {
 		return nil, fmt.Errorf("logrotate: invalid limits (%d bytes, %d files)", maxBytes, maxFiles)
 	}
 	w := &Writer{path: path, maxBytes: maxBytes, maxFiles: maxFiles}
+	if runtime.GOOS != "windows" {
+		for i := 1; i <= maxFiles; i++ {
+			_ = os.Chmod(fmt.Sprintf("%s.%d", path, i), fileMode)
+		}
+	}
 	if fi, err := os.Stat(path); err == nil && fi.Size() > maxBytes {
 		if err := w.rotateFiles(); err != nil {
 			return nil, err
@@ -49,9 +71,12 @@ func Open(path string, maxBytes int64, maxFiles int) (*Writer, error) {
 }
 
 func (w *Writer) openLocked() error {
-	f, err := os.OpenFile(w.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(w.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, fileMode)
 	if err != nil {
 		return err
+	}
+	if runtime.GOOS != "windows" {
+		_ = f.Chmod(fileMode)
 	}
 	fi, err := f.Stat()
 	if err != nil {

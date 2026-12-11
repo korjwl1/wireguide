@@ -85,7 +85,10 @@ func main() {
 					_ = os.Rename(stderrLog, stderrLog+".1")
 				}
 			}
-			if f, err := os.OpenFile(stderrLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644); err == nil {
+			if f, err := os.OpenFile(stderrLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0640); err == nil {
+				// The create mode does not touch a file left 0644 by an
+				// older build.
+				logrotate.Restrict(stderrLog)
 				redirectStderrToFile(f)
 			}
 		}
