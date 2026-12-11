@@ -23,6 +23,9 @@ type DomainCheck struct {
 	Resolver   string `json:"resolver,omitempty"`
 	Registered bool   `json:"registered"`
 	Search     bool   `json:"search,omitempty"`
+	MDNS       bool   `json:"mdns,omitempty"`
+	// State is diag.DomainCheck.State(): registered, other, mdns or absent.
+	State string `json:"state"`
 }
 
 // ResolveResult mirrors diag.ResolveResult.
@@ -31,8 +34,6 @@ type ResolveResult struct {
 	Addrs       []string `json:"addrs,omitempty"`
 	Resolver    string   `json:"resolver,omitempty"`
 	MatchDomain string   `json:"match_domain,omitempty"`
-	NotFound    bool     `json:"not_found,omitempty"`
-	TimedOut    bool     `json:"timed_out,omitempty"`
 	TimeoutMs   int64    `json:"timeout_ms"`
 	DurationMs  float64  `json:"duration_ms"`
 	Error       string   `json:"error,omitempty"`
@@ -83,7 +84,7 @@ func (s *TunnelService) RunDNSLeakTest() (*DNSLeakResult, error) {
 		MissingMatchDomains: r.MissingMatchDomains,
 	}
 	for _, d := range r.Domains {
-		out.Domains = append(out.Domains, DomainCheck{Domain: d.Domain, Resolver: d.Resolver, Registered: d.Registered, Search: d.Search})
+		out.Domains = append(out.Domains, DomainCheck{Domain: d.Domain, Resolver: d.Resolver, Registered: d.Registered, Search: d.Search, MDNS: d.MDNS, State: d.State()})
 	}
 	for _, srv := range r.DNSServers {
 		out.DNSServers = append(out.DNSServers, DNSServer{
@@ -125,7 +126,7 @@ func (s *TunnelService) ResolveHost(name string) *ResolveResult {
 	r := diag.Resolve(s.lifetimeContext(), name)
 	return &ResolveResult{
 		Name: r.Name, Addrs: r.Addrs, Resolver: r.Resolver, MatchDomain: r.MatchDomain,
-		NotFound: r.NotFound, TimedOut: r.TimedOut, TimeoutMs: r.TimeoutMs, DurationMs: r.DurationMs,
+		TimeoutMs: r.TimeoutMs, DurationMs: r.DurationMs,
 		Error: r.Error, ErrorCode: r.ErrorCode,
 	}
 }

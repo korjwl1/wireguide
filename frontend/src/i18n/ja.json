@@ -260,6 +260,9 @@
     "dns_domain_registered": "登録済み",
     "dns_domain_missing": "未登録",
     "dns_domain_mismatch": "別のリゾルバ",
+    "dns_domain_mdns": "mDNS",
+    "dns_split_absent": "次のドメインには DNS リゾルバが設定されていません: {domains}",
+    "dns_split_other": "次のドメインはトンネルの DNS サーバーではなく別のリゾルバが応答します: {domains}",
     "dns_try_label": "名前を試す",
     "dns_try_placeholder": "nas.corp.example",
     "dns_try_run": "解決",
@@ -285,6 +288,7 @@
     "address_title": "インターフェース Address の重複",
     "same_address": "同じ Address",
     "address_message": "すでにアクティブな（接続済み・接続中・切断中の）トンネルが同じインターフェース Address を使用しています。2 つのトンネルが 1 つのアドレスを使うとルーティングが曖昧になる場合があります。先にそのトンネルを切断するか、そのまま接続できます。",
+    "address_message_many": "すでにアクティブな（接続済み・接続中・切断中の）複数のトンネルが同じインターフェース Address を使用しています。複数のトンネルが 1 つのアドレスを使うとルーティングが曖昧になる場合があります。先にそれらのトンネルをすべて切断するか、そのまま接続できます。",
     "disconnect_and_connect": "{names} を切断して接続",
     "disconnect_failed": "切断に失敗しました: {error}"
   },

@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/korjwl1/wireguide/internal/domain"
 	"github.com/korjwl1/wireguide/internal/sysexec"
 )
 
@@ -83,6 +85,40 @@ func CheckConflicts(newAllowedIPs []string) ([]ConflictInfo, error) {
 		conflicts = append(conflicts, *merged[key])
 	}
 	return conflicts, nil
+}
+
+// AddressConflicts reports the tunnels in active whose interface Address
+// shares an IP with newAddrs (prefix length ignored), as OwnerAddress
+// conflicts sorted by tunnel name. active maps tunnel name to its Address
+// list and must not contain the tunnel being connected. Pure: the caller
+// decides which tunnels are active and loads their Addresses.
+func AddressConflicts(newAddrs []string, active map[string][]string) []ConflictInfo {
+	if len(newAddrs) == 0 || len(active) == 0 {
+		return nil
+	}
+	// Match first, sort only the matches: on a provider bundle nearly every
+	// active tunnel is a non-match, and sorting all names dominated the cost.
+	var out []ConflictInfo
+	for n, addrs := range active {
+		if shared := domain.SharedAddresses(newAddrs, addrs); len(shared) > 0 {
+			out = append(out, ConflictInfo{InterfaceName: n, Owner: OwnerAddress, OverlappingIPs: shared})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].InterfaceName < out[j].InterfaceName })
+	return out
+}
+
+// ActiveAddresses picks the Address lists of the active tunnels out of all
+// saved ones (name → Address list), leaving out exclude, the tunnel being
+// connected. Active names without a saved config are skipped.
+func ActiveAddresses(saved map[string][]string, active []string, exclude string) map[string][]string {
+	out := make(map[string][]string, len(active))
+	for _, n := range active {
+		if a, ok := saved[n]; ok && n != exclude {
+			out[n] = a
+		}
+	}
+	return out
 }
 
 func appendUnique(dst, src []string) []string {

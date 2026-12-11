@@ -210,7 +210,9 @@ func TestLintDuplicateAddress(t *testing.T) {
 	third.Interface.Address = []string{"10.0.0.3/32"}
 	fourth := lintCfg(t, "MTU = 1380", "10.9.0.0/24")
 	fourth.Interface.Address = []string{"10.0.0.2/32"}
-	ds := Lint(cfg, map[string]*WireGuardConfig{"Branch": other, "Third": third, "Annex": fourth})
+	ds := Lint(cfg, map[string][]string{
+		"Branch": other.Interface.Address, "Third": third.Interface.Address, "Annex": fourth.Interface.Address,
+	})
 	var dups []Diagnostic
 	for _, d := range ds {
 		if d.Code == "address_shared" || d.Code == "address_shared_more" {
@@ -225,6 +227,11 @@ func TestLintDuplicateAddress(t *testing.T) {
 	if find(Lint(cfg, nil), "address_shared") != nil {
 		t.Error("duplicate without others")
 	}
+	// A tunnel listing the IP twice is named once.
+	twice := DuplicateAddressDiagnostics(cfg, map[string][]string{"Twice": {"10.0.0.2/32", " 10.0.0.2/24"}})
+	if len(twice) != 1 || twice[0].Args["tunnel"] != "Twice" {
+		t.Errorf("unexpected: %+v", twice)
+	}
 }
 
 // TestLintDuplicateAddressBundle: provider bundles give every config the same
@@ -232,11 +239,9 @@ func TestLintDuplicateAddress(t *testing.T) {
 // tunnels however many share it.
 func TestLintDuplicateAddressBundle(t *testing.T) {
 	cfg := lintCfg(t, "MTU = 1380", "10.0.0.0/24")
-	others := make(map[string]*WireGuardConfig, 249)
+	others := make(map[string][]string, 249)
 	for i := 0; i < 249; i++ {
-		o := lintCfg(t, "MTU = 1380", "10.9.0.0/24")
-		o.Interface.Address = []string{"10.0.0.2/32"}
-		others[fmt.Sprintf("wg-%03d", i)] = o
+		others[fmt.Sprintf("wg-%03d", i)] = []string{"10.0.0.2/32"}
 	}
 	ds := DuplicateAddressDiagnostics(cfg, others)
 	if len(ds) != 1 {
@@ -366,19 +371,6 @@ func TestDNSErrorsValidInput(t *testing.T) {
 	}
 	if errs := dnsErrors(nil); len(errs) != 0 {
 		t.Fatalf("unexpected errors %v", errs)
-	}
-}
-
-func TestSharedAddresses(t *testing.T) {
-	got := SharedAddresses([]string{"10.0.0.2/24", "fd00::2/128", "10.0.0.9/32"}, []string{"10.0.0.2/32", "fd00::2/64", "bogus"})
-	if strings.Join(got, ",") != "10.0.0.2/24,fd00::2/128" {
-		t.Errorf("got %v", got)
-	}
-	if got := SharedAddresses([]string{"10.0.0.2/24"}, []string{"10.0.0.3/24"}); len(got) != 0 {
-		t.Errorf("unexpected %v", got)
-	}
-	if got := SharedAddresses(nil, []string{"10.0.0.2/24"}); len(got) != 0 {
-		t.Errorf("unexpected %v", got)
 	}
 }
 

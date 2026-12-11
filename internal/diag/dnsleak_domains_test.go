@@ -61,20 +61,51 @@ func TestEvaluateSplitDNSResultFillsDomains(t *testing.T) {
 	}
 }
 
-// The summary separates domains without a supplemental resolver from domains
-// another resolver owns.
-func TestSplitDNSMessageDistinguishesMissingFromMismatch(t *testing.T) {
-	plans := []domain.DNSEntries{domain.ParseDNSEntries([]string{"10.0.0.53", "~intranet.example", "~absent.lan"})}
+// Unregistered domains are not an Error; SplitDNSSummary separates domains
+// without a supplemental resolver from domains another resolver owns.
+func TestSplitDNSSummaryDistinguishesMissingFromMismatch(t *testing.T) {
+	plans := []domain.DNSEntries{domain.ParseDNSEntries([]string{"10.0.0.53", "~intranet.example", "~absent.lan", "~local"})}
 	r := evaluateSplitDNSResult(&DNSLeakResult{SplitMode: true}, plans, parseScutilDNS(scutilSample))
-	want := "split DNS: no supplemental resolver for absent.lan; routed to another resolver: intranet.example"
-	if r.Error != want {
-		t.Fatalf("error = %q, want %q", r.Error, want)
+	if r.Error != "" {
+		t.Fatalf("error = %q", r.Error)
 	}
-	if got := splitDNSMessage([]DomainCheck{{Domain: "a.example", Registered: true}}); got != "" {
+	want := "split DNS: no supplemental resolver for absent.lan; routed to another resolver: intranet.example, local (mDNS)"
+	if got := SplitDNSSummary(r.Domains); got != want {
+		t.Fatalf("summary = %q, want %q", got, want)
+	}
+	if got := SplitDNSSummary([]DomainCheck{{Domain: "a.example", Registered: true}}); got != "" {
 		t.Fatalf("registered domains produce %q", got)
 	}
-	if got := splitDNSMessage([]DomainCheck{{Domain: "a.example"}}); !strings.Contains(got, "no supplemental resolver for a.example") || strings.Contains(got, "another") {
+	if got := SplitDNSSummary([]DomainCheck{{Domain: "a.example"}}); !strings.Contains(got, "no supplemental resolver for a.example") || strings.Contains(got, "another") {
 		t.Fatalf("missing only: %q", got)
+	}
+}
+
+// macOS's nameserver-less mDNS block for "local" is another resolver, not a
+// missing one; a tunnel resolver for local still registers it.
+func TestSplitDomainChecksMDNS(t *testing.T) {
+	plans := []domain.DNSEntries{domain.ParseDNSEntries([]string{"10.66.66.1", "~local"})}
+	rows := splitDomainChecks(parseScutilDNS(scutilSample), plans)
+	if len(rows) != 1 || rows[0].State() != DomainMDNS || rows[0].Registered || rows[0].Resolver != "" {
+		t.Fatalf("%+v", rows)
+	}
+	blocks := append(parseScutilDNS(scutilSample), scutilResolver{Domain: "local", Nameservers: []string{"10.66.66.1"}})
+	if rows := splitDomainChecks(blocks, plans); rows[0].State() != DomainRegistered {
+		t.Fatalf("tunnel resolver for local: %+v", rows)
+	}
+}
+
+func TestDomainCheckState(t *testing.T) {
+	cases := map[string]DomainCheck{
+		DomainRegistered: {Registered: true, Resolver: "10.66.66.1"},
+		DomainOther:      {Resolver: "192.168.50.1", MDNS: true},
+		DomainMDNS:       {MDNS: true},
+		DomainAbsent:     {},
+	}
+	for want, c := range cases {
+		if got := c.State(); got != want {
+			t.Errorf("%+v: %s, want %s", c, got, want)
+		}
 	}
 }
 
@@ -83,7 +114,8 @@ func TestSplitDNSMessageDistinguishesMissingFromMismatch(t *testing.T) {
 func TestDNSLeakRowKeysTranslated(t *testing.T) {
 	loc := loadLocales(t)
 	keys := map[string][]string{
-		"dns_domains": nil, "dns_domain_registered": nil, "dns_domain_missing": nil, "dns_domain_mismatch": nil,
+		"dns_domains": nil, "dns_domain_registered": nil, "dns_domain_missing": nil, "dns_domain_mismatch": nil, "dns_domain_mdns": nil,
+		"dns_split_absent": {"{domains}"}, "dns_split_other": {"{domains}"},
 		"dns_try_label": nil, "dns_try_placeholder": nil, "dns_try_run": nil, "dns_try_running": nil,
 		"dns_try_via":             {"{resolver}"},
 		"dns_try_via_domain":      {"{resolver}", "{domain}"},

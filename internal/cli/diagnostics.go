@@ -52,10 +52,11 @@ func cmdDNSLeak(_ []string) int {
 		return 1
 	}
 
+	splitSummary := diag.SplitDNSSummary(res.Domains)
 	if res.Leaked {
 		fmt.Println("LEAK: DNS queries are resolving outside the tunnel")
-	} else if res.Error != "" {
-		// No success verdict for an incomplete check.
+	} else if res.Error != "" || splitSummary != "" {
+		// No success verdict for an incomplete or failed check.
 	} else if res.SplitMode {
 		fmt.Println("OK: split DNS resolver configuration checked (not a packet leakage test)")
 	} else {
@@ -69,9 +70,11 @@ func cmdDNSLeak(_ []string) int {
 	}
 	if res.Error != "" {
 		fmt.Fprintln(os.Stderr, "dnsleak:", res.Error)
-		return 1
 	}
-	if res.Leaked {
+	if splitSummary != "" {
+		fmt.Fprintln(os.Stderr, "dnsleak:", splitSummary)
+	}
+	if res.Error != "" || splitSummary != "" || res.Leaked {
 		return 1
 	}
 	return 0
@@ -100,11 +103,13 @@ func formatDomainCheck(d diag.DomainCheck) string {
 	if d.Search {
 		label = d.Domain
 	}
-	switch {
-	case d.Registered:
+	switch d.State() {
+	case diag.DomainRegistered:
 		return fmt.Sprintf("domain %s -> %s", label, d.Resolver)
-	case d.Resolver != "":
+	case diag.DomainOther:
 		return fmt.Sprintf("domain %s -> %s (not this tunnel's DNS server)", label, d.Resolver)
+	case diag.DomainMDNS:
+		return fmt.Sprintf("domain %s -> mDNS (not this tunnel's DNS server)", label)
 	}
 	return fmt.Sprintf("domain %s: no supplemental resolver", label)
 }

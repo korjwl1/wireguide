@@ -260,6 +260,9 @@
     "dns_domain_registered": "registered",
     "dns_domain_missing": "not registered",
     "dns_domain_mismatch": "other resolver",
+    "dns_domain_mdns": "mDNS",
+    "dns_split_absent": "No DNS resolver is set up for these domains: {domains}",
+    "dns_split_other": "Another resolver answers these domains, not the tunnel’s DNS server: {domains}",
     "dns_try_label": "Try a name",
     "dns_try_placeholder": "nas.corp.example",
     "dns_try_run": "Resolve",
@@ -285,6 +288,7 @@
     "address_title": "Shared interface Address",
     "same_address": "same Address",
     "address_message": "A tunnel that is already active (up, connecting or disconnecting) uses the same interface Address. Two tunnels claiming one address can make routing ambiguous. You can disconnect it first, or connect anyway.",
+    "address_message_many": "Other tunnels that are already active (up, connecting or disconnecting) use the same interface Address. Several tunnels claiming one address can make routing ambiguous. You can disconnect them all first, or connect anyway.",
     "disconnect_and_connect": "Disconnect {names} and Connect",
     "disconnect_failed": "Disconnect failed: {error}"
   },

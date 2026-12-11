@@ -260,6 +260,9 @@
     "dns_domain_registered": "已注册",
     "dns_domain_missing": "未注册",
     "dns_domain_mismatch": "其他解析器",
+    "dns_domain_mdns": "mDNS",
+    "dns_split_absent": "以下域没有配置 DNS 解析器：{domains}",
+    "dns_split_other": "以下域由其他解析器应答，而不是隧道的 DNS 服务器：{domains}",
     "dns_try_label": "试解析名称",
     "dns_try_placeholder": "nas.corp.example",
     "dns_try_run": "解析",
@@ -285,6 +288,7 @@
     "address_title": "接口 Address 重复",
     "same_address": "相同的 Address",
     "address_message": "已有处于活动状态（已连接、正在连接或正在断开）的隧道在使用相同的接口 Address。两条隧道占用同一地址可能导致路由不明确。你可以先断开它，或直接连接。",
+    "address_message_many": "已有多条处于活动状态（已连接、正在连接或正在断开）的隧道在使用相同的接口 Address。多条隧道占用同一地址可能导致路由不明确。你可以先将它们全部断开，或直接连接。",
     "disconnect_and_connect": "断开 {names} 并连接",
     "disconnect_failed": "断开失败：{error}"
   },

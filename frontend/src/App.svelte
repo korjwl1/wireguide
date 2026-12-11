@@ -31,7 +31,7 @@
   import { errText } from './lib/errors.js';
   import { createEventScope } from './lib/event-scope.js';
   import { joinNotes } from './lib/toast-notes.js';
-  import { uniqueImportName, fileBase64, checkImportSize, warningText, importedMessage, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
+  import { uniqueImportName, fileBase64, checkImportSize, warningText, importedToast, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
   import { t, setLanguage, detectLanguage } from './i18n/index.js';
   import { TunnelService } from '../bindings/github.com/korjwl1/wireguide/internal/app';
   import Icon from './lib/Icon.svelte';
@@ -236,6 +236,16 @@
       await applyFirewallSettings();
     });
 
+    // The tray found conflicts for a tunnel it was asked to connect and
+    // cannot show the warning itself; run the normal connect flow here,
+    // which re-checks and shows the dialog.
+    appEvents.on('connect_request', (event) => {
+      const name = event.data?.tunnel_name;
+      // A conflict dialog already open belongs to another request; replacing
+      // its target would connect a tunnel the user did not confirm.
+      if (name && !showConflictWarning) doConnect(name);
+    });
+
     appEvents.on('automation_skipped', (event) => {
       const { tunnel_name, reason } = event.data || {};
       if (reason === 'lan_overlap') {
@@ -300,6 +310,12 @@
     toastTimer = setTimeout(() => { toast = ''; toastTimer = null; }, ms);
   }
 
+  // Success toast for a single-config import, with any shared-Address note.
+  function showImported(name, info) {
+    const { text, ms } = importedToast(name, info?.warnings, $t);
+    showToast(text, ms);
+  }
+
   function uniqueName(baseName) {
     return uniqueImportName(baseName, name => TunnelService.TunnelExists(name));
   }
@@ -347,7 +363,7 @@
       const baseName = await TunnelService.BaseName(path);
       const name = await uniqueName(baseName);
       const info = await TunnelService.ImportConfig(name, content);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.import_failed') + ': ' + errText(e));
@@ -362,7 +378,7 @@
       const baseName = await TunnelService.BaseName(path);
       const name = await uniqueName(baseName || 'tunnel');
       const info = await TunnelService.ImportQRFromPath(path, name);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.qr_import_failed') + ': ' + errText(e));
@@ -377,7 +393,7 @@
       const baseName = file.name.replace(/\.[^.]+$/, '') || 'tunnel';
       const name = await uniqueName(baseName);
       const info = await TunnelService.ImportQRFromBytes(data, name);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.qr_import_failed') + ': ' + errText(e));
@@ -398,7 +414,7 @@
       }
       const name = await uniqueName(baseName);
       const info = await TunnelService.ImportConfig(name, content);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.import_failed') + ': ' + errText(e));
@@ -544,7 +560,9 @@
           notes.push(rulesNote(await TunnelService.RenameTunnel(originalName, saveName)));
         }
         try {
-          await TunnelService.UpdateConfig(saveName, saveContent);
+          // Returns the shared-Address note only when the edit changed the
+          // Address; otherwise the editor's lint is the reminder.
+          notes.push(warningText(await TunnelService.UpdateConfig(saveName, saveContent), $t));
         } catch (err) {
           // UpdateConfig failed AFTER the rename succeeded. Roll
           // the rename back so the file system matches the user's
@@ -566,11 +584,6 @@
         }
       }
       showEditor = false;
-      if (!isNew) {
-        try {
-          notes.push(warningText(await TunnelService.LintConfig(saveName, saveContent), $t));
-        } catch (_) { /* advisory only */ }
-      }
       await refreshTunnels(TunnelService);
     } catch (err) {
       editorErrors = [errText(err)];
@@ -652,13 +665,15 @@
     try {
       await TunnelService.DisconnectTunnels(names);
     } catch (err) {
+      // Some tunnels may have gone down before the failure; doConnectFinal
+      // refreshes on the success path, so only this path refreshes here.
       showToast($t('conflict.disconnect_failed', { error: errText(err) }));
+      await refreshTunnels(TunnelService);
+      await refreshStatus(TunnelService);
       return;
     } finally {
       conflictList = [];
       pendingConnectName = '';
-      await refreshTunnels(TunnelService);
-      await refreshStatus(TunnelService);
     }
     await doConnectFinal(target);
   }

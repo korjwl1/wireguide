@@ -27,7 +27,7 @@ func TestResolveHostUsesServiceLifetime(t *testing.T) {
 	}
 	cancel()
 	r := s.ResolveHost("wireguide-test.invalid")
-	if r.ErrorCode != "lookup_failed" || r.TimedOut || r.DurationMs > 1000 {
+	if r.ErrorCode != "lookup_failed" || r.DurationMs > 1000 {
 		t.Fatalf("lookup not cancelled with the service context: %+v", r)
 	}
 }

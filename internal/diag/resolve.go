@@ -40,13 +40,15 @@ type ResolveResult struct {
 	// MatchDomain is the supplemental resolver domain the name is routed by,
 	// "" for the default resolver. It can be set without a Resolver (for
 	// example "local", which mDNS answers).
-	MatchDomain string  `json:"match_domain,omitempty"`
-	NotFound    bool    `json:"not_found,omitempty"` // no addresses: NXDOMAIN or a name without A/AAAA records
-	TimedOut    bool    `json:"timed_out,omitempty"`
-	TimeoutMs   int64   `json:"timeout_ms"` // the lookup budget (ProbeTimeout)
-	DurationMs  float64 `json:"duration_ms"`
-	Error       string  `json:"error,omitempty"`
-	ErrorCode   string  `json:"error_code,omitempty"` // one of the ResolveErr* values when Error is set
+	MatchDomain string `json:"match_domain,omitempty"`
+	// TimeoutMs is the lookup budget: ProbeTimeout, or less when the
+	// caller's context expires sooner.
+	TimeoutMs  int64   `json:"timeout_ms"`
+	DurationMs float64 `json:"duration_ms"`
+	Error      string  `json:"error,omitempty"`
+	// ErrorCode is one of the ResolveErr* values when Error is set;
+	// ResolveErrNotFound covers NXDOMAIN and names without A/AAAA records.
+	ErrorCode string `json:"error_code,omitempty"`
 }
 
 // resolveDeps are the seams for tests.
@@ -94,13 +96,14 @@ func validHostname(name string) bool {
 
 func resolveWith(ctx context.Context, d resolveDeps, name string) *ResolveResult {
 	name = strings.TrimSpace(name)
-	res := &ResolveResult{Name: name, TimeoutMs: ProbeTimeout.Milliseconds()}
+	budget := lookupBudget(ctx)
+	res := &ResolveResult{Name: name, TimeoutMs: budget.Milliseconds()}
 	if !validHostname(name) {
 		res.Error = "invalid host name"
 		res.ErrorCode = ResolveErrInvalidName
 		return res
 	}
-	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
 	// The resolver configuration is read concurrently with the lookup so the
@@ -125,12 +128,10 @@ func resolveWith(ctx context.Context, d resolveDeps, name string) *ResolveResult
 		var dnsErr *net.DNSError
 		switch {
 		case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
-			res.NotFound = true
 			res.Error = "no addresses found"
 			res.ErrorCode = ResolveErrNotFound
 		case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &dnsErr) && dnsErr.IsTimeout):
-			res.TimedOut = true
-			res.Error = fmt.Sprintf("no answer within %s", ProbeTimeout)
+			res.Error = fmt.Sprintf("no answer within %s", budget)
 			res.ErrorCode = ResolveErrTimeout
 		default:
 			res.Error = err.Error()
@@ -151,6 +152,18 @@ func resolveWith(ctx context.Context, d resolveDeps, name string) *ResolveResult
 		}
 	}
 	return res
+}
+
+// lookupBudget is ProbeTimeout, shortened to what is left of ctx's deadline
+// when that comes sooner, rounded to whole milliseconds.
+func lookupBudget(ctx context.Context) time.Duration {
+	budget := ProbeTimeout
+	if dl, ok := ctx.Deadline(); ok {
+		if left := time.Until(dl); left < budget {
+			budget = max(left, 0)
+		}
+	}
+	return budget.Round(time.Millisecond)
 }
 
 // attributable reports whether the resolver configuration says where name

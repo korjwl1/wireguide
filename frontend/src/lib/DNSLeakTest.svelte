@@ -3,7 +3,7 @@
   import { TunnelService } from '../../bindings/github.com/korjwl1/wireguide/internal/app';
   import { tunnels } from '../stores/tunnels.js';
   import { errText } from './errors.js';
-  import { tryVia, tryFailure, trySummary, diagNoteKey, domainLabel, domainState, domainBadgeKey, resolveHint } from './dns-mode.js';
+  import { tryVia, tryFailure, trySummary, diagNoteKey, domainLabel, domainState, domainBadgeKey, resolveHint, splitSummary } from './dns-mode.js';
 
   let result = null;
   let loading = false;
@@ -11,7 +11,7 @@
 
   // Split-mode check failed: no leak verdict, but the tunnel resolver is
   // missing for some match domains (or the check could not run).
-	$: splitFailed = !!result &&
+  $: splitFailed = !!result &&
     (!!result.error || (result.missing_match_domains || []).length > 0);
 
   async function runTest() {
@@ -54,8 +54,7 @@
 
   // dig/nslookup bypass split-DNS supplemental resolvers on macOS; Linux gets
   // the resolvectl equivalent, Windows nothing.
-  const uaPlatform = typeof navigator !== 'undefined' ? (navigator.platform || navigator.userAgent || '') : '';
-  const diagNote = diagNoteKey(uaPlatform);
+  const diagNote = diagNoteKey(globalThis.navigator?.userAgent || '');
 </script>
 
 <div class="dns-test">
@@ -85,6 +84,7 @@
       {#if splitFailed}
         <div class="error-msg">
           {#if result.error}<div>{result.error}</div>{/if}
+          {#each splitSummary($t, result.domains) as line}<div>{line}</div>{/each}
           {#if (result.missing_match_domains || []).length > 0 && !(result.domains || []).length}
             <ul class="missing">
               {#each result.missing_match_domains as d}<li>{d}</li>{/each}
@@ -98,7 +98,7 @@
           <div class="section-label">{$t('tools.dns_domains')}</div>
           <div class="server-list">
             {#each result.domains as d}
-              <div class="server" class:vpn={domainState(d) === 'ok'} class:mismatch={domainState(d) === 'mismatch'} class:leak={domainState(d) === 'missing'}>
+              <div class="server" class:vpn={domainState(d) === 'registered'} class:mismatch={domainState(d) === 'other' || domainState(d) === 'mdns'} class:leak={domainState(d) === 'absent'}>
                 <span class="server-ip">{domainLabel(d)}</span>
                 <span class="server-host">{d.resolver ? '→ ' + d.resolver : ''}</span>
                 <span class="server-badge">{$t(domainBadgeKey(d))}</span>

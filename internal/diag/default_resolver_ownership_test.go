@@ -96,7 +96,7 @@ func TestGlobalAndMixedChecksShareDefaultResolverOwnership(t *testing.T) {
 	if global.Leaked || global.Error != "" {
 		t.Fatalf("global-only check reported scoped/supplemental resolvers as a leak: %+v", global)
 	}
-	if mixed.Leaked || mixed.Error != "" {
+	if mixed.Leaked || mixed.Error != "" || len(mixed.MissingMatchDomains) != 0 {
 		t.Fatalf("mixed check: %+v", mixed)
 	}
 	if want := []string{"10.0.0.53"}; !slices.Equal(globalProbed, want) || !slices.Equal(mixedProbed, want) {

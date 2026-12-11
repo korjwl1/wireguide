@@ -38,7 +38,7 @@ func TestLintConfig(t *testing.T) {
 }
 
 func TestSafeLintRecovers(t *testing.T) {
-	panics := func(*config.WireGuardConfig, map[string]*config.WireGuardConfig) []config.Diagnostic {
+	panics := func(*config.WireGuardConfig, map[string][]string) []config.Diagnostic {
 		panic("lint failure")
 	}
 	if ds := safeLint(panics, &config.WireGuardConfig{}, nil); ds != nil {
@@ -198,4 +198,40 @@ func buildZip(t *testing.T, files map[string]string) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// BenchmarkLintConfig250 is one editor lint debounce with 250 saved tunnels
+// (a provider bundle). The store's Address cache keeps it to a directory
+// read once the tunnels have been parsed.
+func BenchmarkLintConfig250(b *testing.B) {
+	s := &TunnelService{tunnelStore: storage.NewTunnelStore(b.TempDir())}
+	for i := 0; i < 250; i++ {
+		if _, err := s.ImportConfig(fmt.Sprintf("wg-%03d", i), lintTestConf("10.66.66.2/32")); err != nil {
+			b.Fatal(err)
+		}
+	}
+	content := lintTestConf("10.66.66.2/32")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := s.LintConfig("wg-000", content); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestSameAddressIPs(t *testing.T) {
+	for _, tc := range []struct {
+		a, b []string
+		want bool
+	}{
+		{[]string{"10.0.0.2/32"}, []string{"10.0.0.2/24"}, true},
+		{[]string{"10.0.0.2/32", "fd00::2/128"}, []string{"fd00::2/64", "10.0.0.2/32", "10.0.0.2/32"}, true},
+		{[]string{"10.0.0.2/32"}, []string{"10.0.0.3/32"}, false},
+		{[]string{"10.0.0.2/32"}, []string{"10.0.0.2/32", "fd00::2/128"}, false},
+		{nil, nil, true},
+	} {
+		if got := sameAddressIPs(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameAddressIPs(%v, %v) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
 }

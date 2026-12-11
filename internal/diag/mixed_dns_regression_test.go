@@ -15,11 +15,11 @@ func TestMixedDNSDefaultCannotBorrowSupplementalServerOwnership(t *testing.T) {
 	probeDNSServer = func(context.Context, string, string) bool { return true }
 	fakeScutilOutput(t, "DNS configuration\nresolver #1\n nameserver[0] : 127.0.0.1\nresolver #2\n domain : corp.example\n nameserver[0] : 127.0.0.1\n")
 	r := RunDNSLeakTestForTunnels([][]string{{"10.0.0.53"}, {"127.0.0.1", "~corp.example"}})
-	if !r.Leaked || r.Error != "" {
+	if !r.Leaked || r.Error != "" || len(r.MissingMatchDomains) != 0 {
 		t.Fatalf("default LAN resolver masked by supplemental ownership: %+v", r)
 	}
 	r = RunDNSLeakTestForTunnels([][]string{{"10.0.0.53"}, {"127.0.0.1", "~missing.example"}})
-	if !r.Leaked || r.Error == "" {
+	if !r.Leaked || len(r.MissingMatchDomains) != 1 {
 		t.Fatalf("leak and incomplete configuration must both survive: %+v", r)
 	}
 }
@@ -37,7 +37,7 @@ func TestSupplementalServerIsNotProbedAsDefaultResolver(t *testing.T) {
 	}
 	fakeScutilOutput(t, "DNS configuration\nresolver #1\n nameserver[0] : 127.0.0.1\nresolver #2\n domain : corp.example\n nameserver[0] : 10.1.0.53\n")
 	r := RunDNSLeakTestForTunnels([][]string{{"127.0.0.1"}, {"10.1.0.53", "~corp.example"}})
-	if r.Leaked || r.Error != "" {
+	if r.Leaked || r.Error != "" || len(r.MissingMatchDomains) != 0 {
 		t.Fatalf("valid mixed configuration rejected: %+v", r)
 	}
 }

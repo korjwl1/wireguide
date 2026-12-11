@@ -260,6 +260,9 @@
     "dns_domain_registered": "registrado",
     "dns_domain_missing": "no registrado",
     "dns_domain_mismatch": "otro resolutor",
+    "dns_domain_mdns": "mDNS",
+    "dns_split_absent": "No hay ningún resolutor DNS configurado para estos dominios: {domains}",
+    "dns_split_other": "Otro resolutor responde a estos dominios en lugar del servidor DNS del túnel: {domains}",
     "dns_try_label": "Probar un nombre",
     "dns_try_placeholder": "nas.corp.example",
     "dns_try_run": "Resolver",
@@ -285,6 +288,7 @@
     "address_title": "Address de interfaz compartida",
     "same_address": "misma Address",
     "address_message": "Un túnel que ya está activo (conectado, conectándose o desconectándose) usa la misma Address de interfaz. Dos túneles con la misma dirección pueden hacer que el enrutamiento sea ambiguo. Puedes desconectarlo primero o conectar igualmente.",
+    "address_message_many": "Varios túneles que ya están activos (conectados, conectándose o desconectándose) usan la misma Address de interfaz. Varios túneles con la misma dirección pueden hacer que el enrutamiento sea ambiguo. Puedes desconectarlos todos primero o conectar igualmente.",
     "disconnect_and_connect": "Desconectar {names} y conectar",
     "disconnect_failed": "Error al desconectar: {error}"
   },

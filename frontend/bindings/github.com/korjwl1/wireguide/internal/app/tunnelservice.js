@@ -772,13 +772,20 @@ export function TunnelExists(name) {
 
 /**
  * UpdateConfig parses, validates, and overwrites an existing tunnel's config.
- * Rejects edits of the connected tunnel.
+ * Rejects edits of the connected tunnel. Like ImportConfig it returns the
+ * duplicate-Address diagnostics for the saved config, but only when the
+ * edit changed the set of interface Address IPs: re-saving a tunnel whose
+ * Address other tunnels already share (a provider bundle) after editing,
+ * say, its DNS must not repeat the note on every save. The editor's lint
+ * and the connect-time conflict check keep reporting it.
  * @param {string} name
  * @param {string} content
- * @returns {$CancellablePromise<void>}
+ * @returns {$CancellablePromise<config$0.Diagnostic[]>}
  */
 export function UpdateConfig(name, content) {
-    return $Call.ByID(660046974, name, content);
+    return $Call.ByID(660046974, name, content).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType29($result);
+    }));
 }
 
 /**

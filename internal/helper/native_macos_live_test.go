@@ -485,7 +485,7 @@ func TestMacOSLiveProductionNetworking(t *testing.T) {
 	if !strings.Contains(systemAnswer, "198.51.100.42") {
 		t.Fatalf("macOS system resolver did not dispatch to supplemental DNS: %s", systemAnswer)
 	}
-	if result := diag.RunDNSLeakTestForTunnels([][]string{b.Interface.DNS}); result.Leaked || result.Error != "" {
+	if result := diag.RunDNSLeakTestForTunnels([][]string{b.Interface.DNS}); result.Leaked || result.Error != "" || len(result.MissingMatchDomains) != 0 {
 		t.Fatalf("native split DNS diagnostic: %+v", result)
 	}
 	t.Log("PASS actual macOS system resolver dispatches matching domain to supplemental tunnel resolver")
@@ -499,7 +499,7 @@ func TestMacOSLiveProductionNetworking(t *testing.T) {
 	liveDNS(t, "198.18.242.1", true)
 	liveDNS(t, "198.18.241.3", false)
 	for _, plans := range [][][]string{{a.Interface.DNS}, {a.Interface.DNS, b.Interface.DNS}} {
-		if result := diag.RunDNSLeakTestForTunnels(plans); result.Leaked || result.Error != "" {
+		if result := diag.RunDNSLeakTestForTunnels(plans); result.Leaked || result.Error != "" || len(result.MissingMatchDomains) != 0 {
 			t.Fatalf("native global/mixed DNS diagnostic: %+v", result)
 		}
 	}
