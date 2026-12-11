@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -55,9 +57,9 @@ type Diagnostic struct {
 
 // Lint returns advisory diagnostics for cfg. others holds the other saved
 // tunnels keyed by name (exclude the tunnel being edited) for cross-tunnel
-// checks; it may be nil and is currently unused. Lint never affects
+// checks (duplicate interface Address); it may be nil. Lint never affects
 // Validate/IsValid.
-func Lint(cfg *WireGuardConfig, _ map[string]*WireGuardConfig) []Diagnostic {
+func Lint(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic {
 	if cfg == nil {
 		return nil
 	}
@@ -149,6 +151,9 @@ func Lint(cfg *WireGuardConfig, _ map[string]*WireGuardConfig) []Diagnostic {
 		}
 	}
 
+	// Info: another saved tunnel uses the same interface Address.
+	out = append(out, DuplicateAddressDiagnostics(cfg, others)...)
+
 	// Info: MTU above the recommended maximum.
 	if cfg.Interface.MTU > mtuRecommendedMax {
 		out = append(out, Diagnostic{
@@ -190,6 +195,103 @@ func Lint(cfg *WireGuardConfig, _ map[string]*WireGuardConfig) []Diagnostic {
 	}
 
 	return out
+}
+
+// addressSharedNames is the most tunnel names one address_shared diagnostic
+// lists; the rest are reported as a count.
+const addressSharedNames = 2
+
+// DuplicateAddressDiagnostics returns one info diagnostic per IP in cfg's
+// interface Address that another entry of others also uses (prefix length
+// ignored). Each names at most addressSharedNames of those tunnels, sorted by
+// name: code address_shared when that is all of them, otherwise
+// address_shared_more with the remaining count in Args["more"]. others must
+// not contain cfg itself.
+func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic {
+	if len(others) == 0 || len(cfg.Interface.Address) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(others))
+	for n := range others {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	users := make(map[string][]string) // IP -> sorted names of others using it
+	for _, name := range names {
+		other := others[name]
+		if other == nil {
+			continue
+		}
+		seen := make(map[string]bool, len(other.Interface.Address))
+		for _, a := range other.Interface.Address {
+			if ip := addrIP(a); ip != "" && !seen[ip] {
+				seen[ip] = true
+				users[ip] = append(users[ip], name)
+			}
+		}
+	}
+	var out []Diagnostic
+	done := make(map[string]bool, len(cfg.Interface.Address))
+	for _, a := range cfg.Interface.Address {
+		ip := addrIP(a)
+		if ip == "" || done[ip] || len(users[ip]) == 0 {
+			continue
+		}
+		done[ip] = true
+		addr := strings.TrimSpace(a)
+		shown := users[ip]
+		more := 0
+		if len(shown) > addressSharedNames {
+			more = len(shown) - addressSharedNames
+			shown = shown[:addressSharedNames]
+		}
+		tunnels := strings.Join(shown, ", ")
+		d := Diagnostic{
+			Field:    "Interface.Address",
+			Severity: SeverityInfo,
+			Code:     "address_shared",
+			Message:  fmt.Sprintf("shares Address %s with %s", addr, tunnels),
+			Args:     map[string]string{"address": addr, "tunnel": tunnels},
+		}
+		if more > 0 {
+			d.Code = "address_shared_more"
+			d.Message = fmt.Sprintf("shares Address %s with %s and %d more", addr, tunnels, more)
+			d.Args["more"] = strconv.Itoa(more)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// SharedAddresses returns the entries of a (as written) whose IP also appears
+// in b, ignoring the prefix length.
+func SharedAddresses(a, b []string) []string {
+	set := make(map[string]struct{}, len(b))
+	for _, s := range b {
+		if ip := addrIP(s); ip != "" {
+			set[ip] = struct{}{}
+		}
+	}
+	var shared []string
+	for _, s := range a {
+		if ip := addrIP(s); ip != "" {
+			if _, ok := set[ip]; ok {
+				shared = append(shared, s)
+			}
+		}
+	}
+	return shared
+}
+
+func addrIP(s string) string {
+	s = strings.TrimSpace(s)
+	if ip, _, err := net.ParseCIDR(s); err == nil {
+		return ip.String()
+	}
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String()
+	}
+	return ""
 }
 
 // reverseZoneDiagnostic suggests every reverse zone the routes need. The

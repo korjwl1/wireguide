@@ -37,9 +37,15 @@ func runConflictCmdLC(name string, args ...string) ([]byte, error) {
 // ConflictInfo describes a routing conflict with an existing interface.
 type ConflictInfo struct {
 	InterfaceName  string   `json:"interface_name"`
-	Owner          string   `json:"owner"`           // "WireGuide", "Tailscale", "WireGuard", "Unknown"
+	Owner          string   `json:"owner"`           // "WireGuide", "Tailscale", "WireGuard", "Unknown", or OwnerAddress
 	OverlappingIPs []string `json:"overlapping_ips"` // CIDRs that overlap
 }
+
+// OwnerAddress is the ConflictInfo.Owner for an active WireGuide tunnel (up,
+// connecting or disconnecting) that has the same interface Address as the
+// tunnel being connected. In that case InterfaceName holds the other tunnel's
+// name and OverlappingIPs the shared addresses.
+const OwnerAddress = "address"
 
 // CheckConflicts scans existing interfaces for routing conflicts
 // with the given AllowedIPs. When the same logical conflict appears

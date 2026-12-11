@@ -25,7 +25,8 @@
     "forced_disconnect": "⚠ {name} desconectado: {reason}",
     "tunnel": "Túnel",
     "helper_forced": "Desconectado por el servicio VPN",
-    "recovery_warning": "{name}: se está volviendo a intentar restaurar la configuración DNS anterior. Puedes seguir conectando otros túneles."
+    "recovery_warning": "{name}: se está volviendo a intentar restaurar la configuración DNS anterior. Puedes seguir conectando otros túneles.",
+    "imported_with_warning": "Se ha importado “{name}” — {warning}"
   },
   "nav": {
     "tunnels": "Túneles",
@@ -147,7 +148,9 @@
     "hover_none": "Sin línea DNS, el DNS del sistema no se modifica, así que los nombres privados no se resolverán a través del túnel.",
     "hover_nxdomain": "Un nombre que el servidor del túnel no conoce devuelve NXDOMAIN; no se recurre al DNS del sistema.",
     "hover_dig": "dig consulta los servidores directamente y se salta el DNS dividido. Para comprobar lo que ven las apps, usa dscacheutil -q host -a name <name> (macOS) o resolvectl query <name> (Linux).",
-    "hover_match": "DNS dividido: las consultas de {domain} y sus subdominios van al servidor DNS de este túnel; todo lo demás usa el DNS del sistema."
+    "hover_match": "DNS dividido: las consultas de {domain} y sus subdominios van al servidor DNS de este túnel; todo lo demás usa el DNS del sistema.",
+    "address_shared": "comparte Address {address} con {tunnel}",
+    "address_shared_more": "comparte Address {address} con {tunnel} y {more} más"
   },
   "settings": {
     "automation_backup_recovery": "Hay una copia de seguridad de reglas de automatización anteriores en la carpeta de ajustes. Revísala antes de restaurar las reglas.",
@@ -278,7 +281,12 @@
     "message": "Las rutas del túnel se solapan con rutas de red existentes. Conectarse puede afectar al tráfico de otras redes o VPN.",
     "proceed": "Conectar igualmente",
     "cancel": "Cancelar",
-    "and_more": "… y {n} más"
+    "and_more": "… y {n} más",
+    "address_title": "Address de interfaz compartida",
+    "same_address": "misma Address",
+    "address_message": "Un túnel que ya está activo (conectado, conectándose o desconectándose) usa la misma Address de interfaz. Dos túneles con la misma dirección pueden hacer que el enrutamiento sea ambiguo. Puedes desconectarlo primero o conectar igualmente.",
+    "disconnect_and_connect": "Desconectar {names} y conectar",
+    "disconnect_failed": "Error al desconectar: {error}"
   },
   "update": {
     "available": "La versión {version} está disponible.",
