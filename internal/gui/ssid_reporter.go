@@ -92,7 +92,11 @@ type ssidReportState struct {
 	seq uint64
 	// pending: last has not been handed to run's send yet.
 	pending bool
-	wake    chan struct{}
+	// helperUnknown: the helper restarted and nothing has been recorded
+	// since, so last ("") is not what the helper holds and must not
+	// deduplicate the next report.
+	helperUnknown bool
+	wake          chan struct{}
 }
 
 func newSSIDReportState() *ssidReportState {
@@ -104,6 +108,7 @@ func (r *ssidReportState) recordLocked(ssid string) {
 	r.last = ssid
 	r.seq++
 	r.pending = true
+	r.helperUnknown = false
 	select {
 	case r.wake <- struct{}{}:
 	default:
@@ -117,11 +122,12 @@ func (r *ssidReportState) report(ssid string) {
 	r.recordLocked(ssid)
 }
 
-// reportIfChanged records ssid only when it differs from the last name.
+// reportIfChanged records ssid only when it differs from the last name,
+// or when the helper restarted and has been told nothing since.
 func (r *ssidReportState) reportIfChanged(ssid string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if ssid != r.last {
+	if ssid != r.last || r.helperUnknown {
 		r.recordLocked(ssid)
 	}
 }
@@ -152,15 +158,17 @@ func (r *ssidReportState) reportReadIf(read func() string, allowEmpty bool) (str
 	return ssid, true
 }
 
-// forgetHelperName records that the helper has no name (it restarted),
-// without sending anything: a later event with the name it had before is
-// then sent instead of being dropped as unchanged.
+// forgetHelperName records that the helper restarted and what it holds is
+// unknown, without sending anything: the next event is then sent even when
+// it equals the name recorded before (including ""), instead of being
+// dropped as unchanged.
 func (r *ssidReportState) forgetHelperName() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.last = ""
 	r.seq++
 	r.pending = false
+	r.helperUnknown = true
 }
 
 // retryRead reads the name at each offset in delays (measured from the

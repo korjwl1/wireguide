@@ -329,6 +329,35 @@ func TestSlowSendDoesNotBlockReportsAndEndsWithLatest(t *testing.T) {
 	}
 }
 
+// The restart signal can be handled after an event already told the new
+// helper a name. Forgetting then must not make a later "left Wi-Fi" event
+// look unchanged: the helper would keep the old name.
+func TestLeftWiFiAfterRestartRaceIsReported(t *testing.T) {
+	rec := newSSIDRecorder()
+	st := runningState(t, rec)
+	st.report("A")
+	if got := rec.wait(t); got != "A" {
+		t.Fatalf("got %q", got)
+	}
+
+	st.reportIfChanged("B") // CoreWLAN event, sent to the new helper
+	if got := rec.wait(t); got != "B" {
+		t.Fatalf("got %q", got)
+	}
+	st.forgetHelperName() // the restart signal is handled only now
+	if st.retryRead(nil, func() string { return "" }, []time.Duration{0, time.Millisecond}) {
+		t.Fatal("an empty read must not be recorded")
+	}
+	rec.none(t, 20*time.Millisecond)
+
+	st.reportIfChanged("") // the user really leaves Wi-Fi
+	if got := rec.wait(t); got != "" {
+		t.Fatalf("got %q, want the left-Wi-Fi event sent", got)
+	}
+	st.reportIfChanged("") // a repeat is deduplicated again
+	rec.none(t, 50*time.Millisecond)
+}
+
 func TestResendSSIDToHelperNeverBlocks(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		ResendSSIDToHelper()
