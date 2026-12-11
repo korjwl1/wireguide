@@ -139,8 +139,10 @@ func TestWGLogRepeatsSuppressedUntilNextEmission(t *testing.T) {
 
 func TestWGLogTimerFlushesHeldBackRepeats(t *testing.T) {
 	c := captureWGLog(t)
-	// Real clock and timer: the repeats fall inside the 50ms window.
-	e, log := newTestWGEngine(50*time.Millisecond, nil)
+	// Real clock and timer. The window is 1s so the three calls land inside
+	// it even on a slow -race runner, and the timer still fires well before
+	// the 5s deadline below.
+	e, log := newTestWGEngine(time.Second, nil)
 	defer e.Close()
 
 	for i := 0; i < 3; i++ {
