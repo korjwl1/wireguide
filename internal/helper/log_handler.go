@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/korjwl1/wireguide/internal/ipc"
+	"github.com/korjwl1/wireguide/internal/logfmt"
 	"github.com/korjwl1/wireguide/internal/logrotate"
 )
 
@@ -116,7 +117,7 @@ func (h *broadcastHandler) Handle(ctx context.Context, r slog.Record) error {
 	b.WriteString(r.Message)
 	b.WriteString(h.attrs)
 	r.Attrs(func(a slog.Attr) bool {
-		appendAttr(&b, h.groups, a)
+		logfmt.AppendAttr(&b, h.groups, a)
 		return true
 	})
 	if r.PC != 0 {
@@ -141,27 +142,6 @@ func (h *broadcastHandler) Handle(ctx context.Context, r slog.Record) error {
 	return nil
 }
 
-// appendAttr writes a as " prefix+key=value", flattening groups into
-// dotted keys. Following the slog.Handler rules, values are resolved, an
-// attr whose key and value are both zero is dropped, a group with no
-// attrs is dropped, and a group with an empty key is inlined.
-func appendAttr(b *strings.Builder, prefix string, a slog.Attr) {
-	a.Value = a.Value.Resolve()
-	if a.Equal(slog.Attr{}) {
-		return
-	}
-	if a.Value.Kind() == slog.KindGroup {
-		if a.Key != "" {
-			prefix += a.Key + "."
-		}
-		for _, ga := range a.Value.Group() {
-			appendAttr(b, prefix, ga)
-		}
-		return
-	}
-	fmt.Fprintf(b, " %s%s=%v", prefix, a.Key, a.Value.Any())
-}
-
 func (h *broadcastHandler) clone() *broadcastHandler {
 	c := *h
 	return &c
@@ -176,7 +156,7 @@ func (h *broadcastHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	var b strings.Builder
 	b.WriteString(h.attrs)
 	for _, a := range attrs {
-		appendAttr(&b, h.groups, a)
+		logfmt.AppendAttr(&b, h.groups, a)
 	}
 	c.attrs = b.String()
 	return c
