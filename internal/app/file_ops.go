@@ -16,12 +16,12 @@ func (s *TunnelService) ImportConfig(name, content string) (*TunnelInfo, error) 
 	return s.importConfig(name, content, nil)
 }
 
-// importConfig is ImportConfig with an optional snapshot of the saved tunnels
-// for the duplicate-Address check. A non-nil saved is owned by the caller and
-// is updated with the imported tunnel, so a batch import loads the store once
-// and later entries are checked against earlier ones. A nil saved is loaded
-// on demand.
-func (s *TunnelService) importConfig(name, content string, saved map[string]*config.WireGuardConfig) (*TunnelInfo, error) {
+// importConfig is ImportConfig with an optional snapshot of the saved
+// tunnels' Addresses for the duplicate-Address check. A non-nil saved is
+// owned by the caller and is updated with the imported tunnel, so a batch
+// import reads the store once and later entries are checked against earlier
+// ones. A nil saved is read on demand.
+func (s *TunnelService) importConfig(name, content string, saved map[string][]string) (*TunnelInfo, error) {
 	cfg, err := s.tunnelStore.ImportFromContent(name, content)
 	if err != nil {
 		return nil, err
@@ -39,11 +39,11 @@ func (s *TunnelService) importConfig(name, content string, saved map[string]*con
 	// must not fail it.
 	others := saved
 	if others == nil {
-		others = s.otherTunnelConfigs(cfg.Name)
+		others = s.otherTunnelAddresses(cfg.Name)
 	}
 	info.Warnings = safeLint(config.DuplicateAddressDiagnostics, cfg, others)
 	if saved != nil {
-		saved[cfg.Name] = cfg
+		saved[cfg.Name] = cfg.Interface.Address
 	}
 	return info, nil
 }
@@ -79,39 +79,33 @@ func (s *TunnelService) LintConfig(editing, content string) ([]config.Diagnostic
 	if err != nil {
 		return []config.Diagnostic{}, nil
 	}
-	ds := safeLint(config.Lint, cfg, s.otherTunnelConfigs(editing))
+	ds := safeLint(config.Lint, cfg, s.otherTunnelAddresses(editing))
 	if ds == nil {
 		ds = []config.Diagnostic{}
 	}
 	return ds, nil
 }
 
-// otherTunnelConfigs loads every saved tunnel except `exclude`. Unreadable
-// tunnels are skipped.
-func (s *TunnelService) otherTunnelConfigs(exclude string) map[string]*config.WireGuardConfig {
+// otherTunnelAddresses returns the interface Address list of every saved
+// tunnel except `exclude`, keyed by name. Unreadable tunnels are skipped.
+// The store caches the lists per file, so this is cheap enough for the
+// editor's per-keystroke lint.
+func (s *TunnelService) otherTunnelAddresses(exclude string) map[string][]string {
 	if s.tunnelStore == nil {
 		return nil
 	}
-	names, err := s.tunnelStore.List()
+	all, err := s.tunnelStore.Addresses()
 	if err != nil {
 		return nil
 	}
-	others := make(map[string]*config.WireGuardConfig, len(names))
-	for _, n := range names {
-		if n == exclude {
-			continue
-		}
-		if c, err := s.tunnelStore.Load(n); err == nil {
-			others[n] = c
-		}
-	}
-	return others
+	delete(all, exclude)
+	return all
 }
 
 // safeLint runs lint on cfg but never lets a panic escape: linting is advisory
 // and must not be able to kill the GUI or fail an already-saved import.
-func safeLint(lint func(*config.WireGuardConfig, map[string]*config.WireGuardConfig) []config.Diagnostic,
-	cfg *config.WireGuardConfig, others map[string]*config.WireGuardConfig) (ds []config.Diagnostic) {
+func safeLint(lint func(*config.WireGuardConfig, map[string][]string) []config.Diagnostic,
+	cfg *config.WireGuardConfig, others map[string][]string) (ds []config.Diagnostic) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Warn("configuration lint failed")

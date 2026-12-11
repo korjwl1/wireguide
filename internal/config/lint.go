@@ -58,11 +58,11 @@ type Diagnostic struct {
 	Fix     *Fix              `json:"fix,omitempty"`
 }
 
-// Lint returns advisory diagnostics for cfg. others holds the other saved
-// tunnels keyed by name (exclude the tunnel being edited) for cross-tunnel
-// checks (duplicate interface Address); it may be nil. Lint never affects
-// Validate/IsValid.
-func Lint(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic {
+// Lint returns advisory diagnostics for cfg. others holds the interface
+// Address lists of the other saved tunnels keyed by name (exclude the tunnel
+// being edited) for the cross-tunnel duplicate-Address check; it may be nil.
+// Lint never affects Validate/IsValid.
+func Lint(cfg *WireGuardConfig, others map[string][]string) []Diagnostic {
 	if cfg == nil {
 		return nil
 	}
@@ -205,12 +205,12 @@ func Lint(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic
 const addressSharedNames = 2
 
 // DuplicateAddressDiagnostics returns one info diagnostic per IP in cfg's
-// interface Address that another entry of others also uses (prefix length
-// ignored). Each names at most addressSharedNames of those tunnels, sorted by
+// interface Address that another entry of others (tunnel name -> its
+// Address list) also uses (prefix length ignored). Each names at most addressSharedNames of those tunnels, sorted by
 // name: code address_shared when that is all of them, otherwise
 // address_shared_more with the remaining count in Args["more"]. others must
 // not contain cfg itself.
-func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGuardConfig) []Diagnostic {
+func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string][]string) []Diagnostic {
 	if len(others) == 0 || len(cfg.Interface.Address) == 0 {
 		return nil
 	}
@@ -233,16 +233,13 @@ func DuplicateAddressDiagnostics(cfg *WireGuardConfig, others map[string]*WireGu
 	}
 	for _, name := range names {
 		other := others[name]
-		if other == nil {
-			continue
-		}
-		for i, a := range other.Interface.Address {
+		for i, a := range other {
 			ip, ok := domain.AddressIP(a)
 			if !ok {
 				continue
 			}
 			list, mine := users[ip]
-			if !mine || seenBefore(other.Interface.Address[:i], ip) {
+			if !mine || seenBefore(other[:i], ip) {
 				continue
 			}
 			users[ip] = append(list, name)

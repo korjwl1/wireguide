@@ -20,6 +20,12 @@ type TunnelStore struct {
 	root     *os.Root // borrowed only while the local lock is held
 	ownerUID *int
 	ownerSID string
+
+	// addrMu guards addrCache, the per-tunnel Address cache behind
+	// Addresses. The map is replaced, never mutated, so a snapshot taken
+	// under addrMu can be read without it.
+	addrMu    sync.Mutex
+	addrCache map[string]addressEntry
 }
 
 // NewTunnelStore creates a TunnelStore for the given directory.
@@ -61,6 +67,7 @@ func (s *TunnelStore) saveLocked(cfg *config.WireGuardConfig) error {
 	}
 
 	content := config.Serialize(cfg)
+	s.forgetAddresses(cfg.Name)
 	if err := atomicfile.WriteInRoot(s.root, cfg.Name+".conf", []byte(content), 0600); err != nil {
 		return err
 	}
