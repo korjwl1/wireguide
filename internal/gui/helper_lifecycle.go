@@ -412,7 +412,7 @@ func recoverHelper(clients *ipc.ClientHolder, bridge *eventBridge, dataDir strin
 	// and the reporter is change-driven) — push the current one so SSID
 	// automation rules resume immediately instead of after the next
 	// Wi-Fi transition.
-	ResendSSIDToHelper(clients)
+	ResendSSIDToHelper()
 	return true
 }
 
