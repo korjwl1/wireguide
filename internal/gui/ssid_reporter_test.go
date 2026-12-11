@@ -14,11 +14,12 @@ type ssidRecorder struct {
 
 func newSSIDRecorder() *ssidRecorder { return &ssidRecorder{ch: make(chan string, 8)} }
 
-func (r *ssidRecorder) report(ssid string) {
+func (r *ssidRecorder) report(ssid string) bool {
 	r.mu.Lock()
 	r.sent = append(r.sent, ssid)
 	r.mu.Unlock()
 	r.ch <- ssid
+	return true
 }
 
 func (r *ssidRecorder) wait(t *testing.T) string {
@@ -46,17 +47,28 @@ func (r *ssidRecorder) none(t *testing.T, d time.Duration) {
 func runningState(t *testing.T, rec *ssidRecorder) *ssidReportState {
 	t.Helper()
 	st := newSSIDReportState()
+	runSender(t, st, rec.report)
+	return st
+}
+
+// runSender runs st's sender with send, and stops it when the test ends,
+// failing the test if it does not stop promptly.
+func runSender(t *testing.T, st *ssidReportState, send func(string) bool) {
+	t.Helper()
 	done := make(chan struct{})
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
-		st.run(done, rec.report)
+		st.run(done, send)
 	}()
 	t.Cleanup(func() {
 		close(done)
-		<-exited
+		select {
+		case <-exited:
+		case <-time.After(2 * time.Second):
+			t.Error("run did not return after done")
+		}
 	})
-	return st
 }
 
 func runResend(t *testing.T, signals chan struct{}, st *ssidReportState, read func() string, delays []time.Duration, helperReset bool) func() {
@@ -273,7 +285,7 @@ func TestSlowSendDoesNotBlockReportsAndEndsWithLatest(t *testing.T) {
 	var sent []string
 	firstSend := make(chan struct{})
 	var firstOnce sync.Once
-	send := func(s string) {
+	send := func(s string) bool {
 		firstOnce.Do(func() {
 			close(firstSend)
 			<-release
@@ -281,6 +293,7 @@ func TestSlowSendDoesNotBlockReportsAndEndsWithLatest(t *testing.T) {
 		mu.Lock()
 		sent = append(sent, s)
 		mu.Unlock()
+		return true
 	}
 	done := make(chan struct{})
 	exited := make(chan struct{})
@@ -356,6 +369,111 @@ func TestLeftWiFiAfterRestartRaceIsReported(t *testing.T) {
 	}
 	st.reportIfChanged("") // a repeat is deduplicated again
 	rec.none(t, 50*time.Millisecond)
+}
+
+// failingSender fails its first n sends, then delivers to ch.
+type failingSender struct {
+	mu       sync.Mutex
+	failures int
+	attempts []string
+	ch       chan string
+}
+
+func newFailingSender(n int) *failingSender {
+	return &failingSender{failures: n, ch: make(chan string, 16)}
+}
+
+func (f *failingSender) send(ssid string) bool {
+	f.mu.Lock()
+	f.attempts = append(f.attempts, ssid)
+	fail := f.failures > 0
+	if fail {
+		f.failures--
+	}
+	f.mu.Unlock()
+	if !fail {
+		f.ch <- ssid
+	}
+	return !fail
+}
+
+func (f *failingSender) attemptList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.attempts...)
+}
+
+// A failed send (helper unreachable, IPC error) must not count as sent:
+// the name is sent again after a backoff until the helper takes it.
+func TestFailedSendIsRetried(t *testing.T) {
+	st := newSSIDReportState()
+	st.retryMin, st.retryMax = time.Millisecond, 4*time.Millisecond
+	f := newFailingSender(3)
+	runSender(t, st, f.send)
+
+	st.report("HomeWiFi")
+	select {
+	case got := <-f.ch:
+		if got != "HomeWiFi" {
+			t.Fatalf("got %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("never delivered; attempts = %q", f.attemptList())
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := f.attemptList(); len(got) != 4 {
+		t.Fatalf("attempts = %q, want 3 failures and 1 success, then no more", got)
+	}
+	st.reportIfChanged("HomeWiFi") // delivered, so now deduplicated
+	time.Sleep(20 * time.Millisecond)
+	if got := f.attemptList(); len(got) != 4 {
+		t.Fatalf("attempts = %q after a duplicate report", got)
+	}
+}
+
+// A name recorded during the backoff replaces the failed one: only the
+// newer name is retried.
+func TestFailedSendRetriesNewestName(t *testing.T) {
+	st := newSSIDReportState()
+	st.retryMin, st.retryMax = 20*time.Millisecond, 20*time.Millisecond
+	f := newFailingSender(1)
+	runSender(t, st, f.send)
+
+	st.report("A")
+	deadline := time.After(2 * time.Second)
+	for len(f.attemptList()) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("no send attempt")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	st.reportIfChanged("B")
+	select {
+	case got := <-f.ch:
+		if got != "B" {
+			t.Fatalf("got %q, want B", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("B never delivered")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := f.attemptList(); len(got) != 2 || got[0] != "A" || got[1] != "B" {
+		t.Fatalf("attempts = %q, want [A B]", got)
+	}
+}
+
+// A sender waiting to retry still stops when done closes.
+func TestFailedSendRetryStopsOnDone(t *testing.T) {
+	st := newSSIDReportState()
+	st.retryMin, st.retryMax = time.Hour, time.Hour
+	f := newFailingSender(1 << 30)
+	runSender(t, st, f.send) // cleanup fails the test if run hangs
+	st.report("A")
+	time.Sleep(20 * time.Millisecond)
+	if got := f.attemptList(); len(got) != 1 {
+		t.Fatalf("attempts = %q, want 1 (no busy retry)", got)
+	}
 }
 
 func TestResendSSIDToHelperNeverBlocks(t *testing.T) {

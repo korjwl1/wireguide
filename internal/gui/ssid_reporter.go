@@ -31,7 +31,7 @@ func startSSIDReporter(clients *ipc.ClientHolder, done <-chan struct{}, wg *sync
 			return
 		}
 		st := newSSIDReportState()
-		goTracked(wg, func() { st.run(done, func(ssid string) { reportSSID(clients, ssid) }) })
+		goTracked(wg, func() { st.run(done, func(ssid string) bool { return reportSSID(clients, ssid) }) })
 		goTracked(wg, func() {
 			resendSSIDOnSignal(done, wifi.LocationAuthorizationGranted(), st, wifi.CurrentSSID, resendRetryDelays, false,
 				"re-sent SSID after Location Services was allowed")
@@ -97,10 +97,17 @@ type ssidReportState struct {
 	// deduplicate the next report.
 	helperUnknown bool
 	wake          chan struct{}
+	// retryMin, retryMax bound run's wait before re-sending after a failed
+	// send; the wait doubles per failure and resets on success.
+	retryMin, retryMax time.Duration
 }
 
 func newSSIDReportState() *ssidReportState {
-	return &ssidReportState{wake: make(chan struct{}, 1)}
+	return &ssidReportState{
+		wake:     make(chan struct{}, 1),
+		retryMin: time.Second,
+		retryMax: 30 * time.Second,
+	}
 }
 
 // recordLocked stores ssid and wakes run. r.mu must be held.
@@ -195,20 +202,51 @@ func (r *ssidReportState) retryRead(done <-chan struct{}, read func() string, de
 
 // run sends each recorded name with send until done closes. It is the
 // only caller of send, so names reach the helper in the order recorded.
-func (r *ssidReportState) run(done <-chan struct{}, send func(string)) {
+// send reports whether the helper got the name. After a failure the same
+// name is sent again after a backoff (retryMin doubling up to retryMax,
+// reset by a success), unless a newer record replaced it meanwhile: that
+// one is sent right away instead.
+func (r *ssidReportState) run(done <-chan struct{}, send func(string) bool) {
+	var backoff time.Duration
+	var retry *time.Timer
+	defer func() {
+		if retry != nil {
+			retry.Stop()
+		}
+	}()
 	for {
+		var retryC <-chan time.Time
+		if retry != nil {
+			retryC = retry.C
+		}
 		select {
 		case <-done:
 			return
 		case <-r.wake:
+		case <-retryC:
+		}
+		if retry != nil {
+			retry.Stop()
+			retry = nil
 		}
 		r.mu.Lock()
-		ssid, pending := r.last, r.pending
+		ssid, pending, seq := r.last, r.pending, r.seq
 		r.pending = false
 		r.mu.Unlock()
-		if pending {
-			send(ssid)
+		if !pending {
+			continue
 		}
+		if send(ssid) {
+			backoff = 0
+			continue
+		}
+		r.mu.Lock()
+		if r.seq == seq {
+			r.pending = true
+		}
+		r.mu.Unlock()
+		backoff = min(max(2*backoff, r.retryMin), r.retryMax)
+		retry = time.NewTimer(backoff)
 	}
 }
 
@@ -280,14 +318,17 @@ func pollSSID(st *ssidReportState, done <-chan struct{}) {
 	}
 }
 
-func reportSSID(clients *ipc.ClientHolder, ssid string) {
+// reportSSID sends ssid to the helper and reports whether it got there.
+func reportSSID(clients *ipc.ClientHolder, ssid string) bool {
 	c := clients.Get()
 	if c == nil {
-		return
+		return false
 	}
 	if err := c.Call(ipc.MethodReportSSID, ipc.ReportSSIDRequest{SSID: ssid}, nil); err != nil {
 		slog.Debug("SSID report to helper failed", "error", err)
+		return false
 	}
+	return true
 }
 
 // ResendSSIDToHelper asks the reporter to send the CURRENT SSID again.
