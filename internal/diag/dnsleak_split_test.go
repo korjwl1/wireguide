@@ -76,6 +76,7 @@ func TestEvaluateSplitDNS(t *testing.T) {
 
 // Split mode must never be reported as a leak, and must not probe resolvers.
 func TestSplitModeIsNotALeak(t *testing.T) {
+	fakeScutilOutput(t, scutilSample)
 	res := RunDNSLeakTestContext(context.Background(), []string{"192.168.1.1", "~home.lan"})
 	if res.Leaked {
 		t.Fatal("split mode reported as leak")

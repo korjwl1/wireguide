@@ -2,8 +2,6 @@ package diag
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
@@ -43,14 +41,18 @@ resolver #1
   reach    : 0x00020002 (Reachable,Directly Reachable Address)
 `
 
+// stubScutil replaces the `scutil --dns` reader for the test.
+func stubScutil(t *testing.T, read func(context.Context) ([]scutilResolver, error)) {
+	t.Helper()
+	orig := scutilDNSReader
+	t.Cleanup(func() { scutilDNSReader = orig })
+	scutilDNSReader = read
+}
+
+// fakeScutilOutput makes the `scutil --dns` reader return body, parsed.
 func fakeScutilOutput(t *testing.T, body string) {
 	t.Helper()
-	dir := t.TempDir()
-	script := "#!/bin/sh\n/bin/cat <<'DNS'\n" + body + "DNS\n"
-	if err := os.WriteFile(filepath.Join(dir, "scutil"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
+	stubScutil(t, func(context.Context) ([]scutilResolver, error) { return parseScutilDNS(body), nil })
 }
 
 // recordProbes makes every probed server answer and returns the probed set.

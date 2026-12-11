@@ -205,8 +205,11 @@ func testDNSServerCtx(ctx context.Context, server, domain string) bool {
 
 // OS enumeration and packet probing are separate so tests can exercise
 // failure/empty/unresponsive results without changing host networking.
+// scutilDNSReader is the macOS resolver configuration source; tests replace
+// it with fixtures so they do not depend on the host's `scutil --dns`.
 var systemResolverReader = readSystemResolvers
 var probeDNSServer = testDNSServerCtx
+var scutilDNSReader = readScutilDNS
 
 // readSystemResolvers detects configured DNS servers using OS-specific methods.
 func readSystemResolvers() ([]string, error) {
@@ -283,7 +286,7 @@ func readWindowsResolvers() ([]string, error) {
 func readDarwinResolvers() ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	blocks, err := readScutilDNS(ctx)
+	blocks, err := scutilDNSReader(ctx)
 	if err != nil {
 		return nil, err
 	}
