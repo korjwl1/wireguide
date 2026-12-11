@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -88,28 +87,7 @@ func (s *TunnelService) addressConflicts(name string, cfg *config.WireGuardConfi
 			active[n] = c.Interface.Address
 		}
 	}
-	return sharedAddressConflicts(cfg.Interface.Address, active)
-}
-
-// sharedAddressConflicts reports the tunnels in active whose interface
-// Address shares an IP with newAddrs (prefix length ignored). active maps
-// tunnel name to its Address list and must exclude the tunnel being
-// connected. Results are sorted by tunnel name.
-func sharedAddressConflicts(newAddrs []string, active map[string][]string) []diag.ConflictInfo {
-	names := make([]string, 0, len(active))
-	for n := range active {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	var out []diag.ConflictInfo
-	for _, n := range names {
-		shared := config.SharedAddresses(newAddrs, active[n])
-		if len(shared) == 0 {
-			continue
-		}
-		out = append(out, diag.ConflictInfo{InterfaceName: n, Owner: diag.OwnerAddress, OverlappingIPs: shared})
-	}
-	return out
+	return diag.AddressConflicts(cfg.Interface.Address, active)
 }
 
 // Connect loads a tunnel config from local storage and asks the helper to

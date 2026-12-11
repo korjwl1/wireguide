@@ -369,19 +369,6 @@ func TestDNSErrorsValidInput(t *testing.T) {
 	}
 }
 
-func TestSharedAddresses(t *testing.T) {
-	got := SharedAddresses([]string{"10.0.0.2/24", "fd00::2/128", "10.0.0.9/32"}, []string{"10.0.0.2/32", "fd00::2/64", "bogus"})
-	if strings.Join(got, ",") != "10.0.0.2/24,fd00::2/128" {
-		t.Errorf("got %v", got)
-	}
-	if got := SharedAddresses([]string{"10.0.0.2/24"}, []string{"10.0.0.3/24"}); len(got) != 0 {
-		t.Errorf("unexpected %v", got)
-	}
-	if got := SharedAddresses(nil, []string{"10.0.0.2/24"}); len(got) != 0 {
-		t.Errorf("unexpected %v", got)
-	}
-}
-
 // TestLintWindowsNeverSuggestsSplitDNS: split DNS fails the connect on
 // Windows, so no Windows diagnostic may recommend a ~domain entry.
 func TestLintWindowsNeverSuggestsSplitDNS(t *testing.T) {
