@@ -153,6 +153,7 @@ tasks:
       ARCH: '{{.ARCH | default ARCH}}'
     status:
       - test -f "{{.ROOT_DIR}}/{{.BIN_DIR}}/wintun.dll"
+      - test -f "{{.ROOT_DIR}}/{{.BIN_DIR}}/wintun-LICENSE.txt"
     cmds:
       - cmd: powershell -NoProfile -ExecutionPolicy Bypass -File "{{.ROOT_DIR}}/build/windows/scripts/vendor-wintun.ps1" -Version "{{.WINTUN_VERSION}}" -Sha256 "{{.WINTUN_SHA256}}" -Arch "{{.ARCH}}" -OutDir "{{.ROOT_DIR}}/{{.BIN_DIR}}"
         platforms: [windows]

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Downloads the official wintun.dll, verifies SHA256, and copies the arch-
-# appropriate DLL into the given output directory.
+# appropriate DLL and the license it is distributed under into the given
+# output directory.
 #
 # Usage: vendor-wintun.sh <version> <sha256> <arch> <out_dir>
 set -euo pipefail
@@ -44,6 +45,13 @@ if [ ! -f "$SRC" ]; then
     exit 1
 fi
 
+LICENSE="$TMP/extract/wintun/LICENSE.txt"
+if [ ! -f "$LICENSE" ]; then
+    echo "wintun LICENSE.txt not found at $LICENSE" >&2
+    exit 1
+fi
+
 mkdir -p "$OUT_DIR"
 cp "$SRC" "$OUT_DIR/wintun.dll"
+cp "$LICENSE" "$OUT_DIR/wintun-LICENSE.txt"
 echo "Bundled $DLL_ARCH wintun.dll to $OUT_DIR"

@@ -134,6 +134,11 @@ func (h *Helper) reevaluateAutomation(reason string) {
 				h.automationConnect(name, reason, ctx.SSID)
 			}
 		case automation.StateDisconnect:
+			// Inactive tunnels still go through teardown to clear stale
+			// caches, but only a real disconnect is worth an Info line.
+			if active[name] {
+				slog.Info("automation: rule disconnect", "tunnel", name, "reason", reason, "ssid", ctx.SSID)
+			}
 			h.disconnectAutoManaged(name)
 		}
 	}

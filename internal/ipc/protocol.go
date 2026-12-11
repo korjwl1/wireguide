@@ -30,6 +30,10 @@ import (
 // Minor 4 adds serialized profile deletion in the helper.
 // Minor 5 adds WireGuard backend selection and its settings-change event field.
 // Minor 6 adds AutomationTunnelDecision.Blocked (loop-watchdog block) to Automation.Preview.
+// Minor 7 adds ConnectionStatus.CounterEpoch, a per-engine identity that keeps
+// RX/TX totals apart across reconnects.
+// Minor 8 adds ErrCodeNotConnected for a disconnect of a tunnel that is not
+// connected; clients still accept the older helpers' generic error.
 const (
 	ProtocolMajor = 1
 	ProtocolMinor = 8

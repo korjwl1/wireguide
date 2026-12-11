@@ -47,6 +47,14 @@ jobs:
           go install github.com/go-task/task/v3/cmd/task@v3.55.0
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm test
+          npm run build
+
       # main.go embeds frontend/dist, so the frontend must exist before any
       # command that loads the root Go package (test, vet, or bindings).
       - name: Check generated bindings
@@ -57,14 +65,6 @@ jobs:
             printf '%s\n' "$drift"
             exit 1
           fi
-
-      - name: Build frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm audit --audit-level=high
-          npm test
-          npm run build
 
       - name: Go formatting
         run: |
@@ -78,6 +78,11 @@ jobs:
         run: |
           go test -race ./...
           go vet ./...
+
+      # govulncheck only follows code built for the runner's GOOS, so each
+      # platform job runs it for its own build-tagged files.
+      - name: Check reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
       - name: Isolated nftables recovery
         run: |
@@ -189,6 +194,11 @@ jobs:
         run: |
           go test -race ./...
           go vet ./...
+
+      # govulncheck only follows code built for the runner's GOOS, so each
+      # platform job runs it for its own build-tagged files.
+      - name: Check reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
       - name: Build macOS application bundle
         run: |
