@@ -31,7 +31,7 @@
   import { errText } from './lib/errors.js';
   import { createEventScope } from './lib/event-scope.js';
   import { joinNotes } from './lib/toast-notes.js';
-  import { uniqueImportName, fileBase64, checkImportSize, warningText, importedMessage, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
+  import { uniqueImportName, fileBase64, checkImportSize, warningText, importedToast, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
   import { t, setLanguage, detectLanguage } from './i18n/index.js';
   import { TunnelService } from '../bindings/github.com/korjwl1/wireguide/internal/app';
   import Icon from './lib/Icon.svelte';
@@ -300,6 +300,12 @@
     toastTimer = setTimeout(() => { toast = ''; toastTimer = null; }, ms);
   }
 
+  // Success toast for a single-config import, with any shared-Address note.
+  function showImported(name, info) {
+    const { text, ms } = importedToast(name, info?.warnings, $t);
+    showToast(text, ms);
+  }
+
   function uniqueName(baseName) {
     return uniqueImportName(baseName, name => TunnelService.TunnelExists(name));
   }
@@ -347,7 +353,7 @@
       const baseName = await TunnelService.BaseName(path);
       const name = await uniqueName(baseName);
       const info = await TunnelService.ImportConfig(name, content);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.import_failed') + ': ' + errText(e));
@@ -362,7 +368,7 @@
       const baseName = await TunnelService.BaseName(path);
       const name = await uniqueName(baseName || 'tunnel');
       const info = await TunnelService.ImportQRFromPath(path, name);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.qr_import_failed') + ': ' + errText(e));
@@ -377,7 +383,7 @@
       const baseName = file.name.replace(/\.[^.]+$/, '') || 'tunnel';
       const name = await uniqueName(baseName);
       const info = await TunnelService.ImportQRFromBytes(data, name);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.qr_import_failed') + ': ' + errText(e));
@@ -398,7 +404,7 @@
       }
       const name = await uniqueName(baseName);
       const info = await TunnelService.ImportConfig(name, content);
-      showToast(importedMessage(name, info?.warnings, $t), info?.warnings?.length ? 8000 : 3000);
+      showImported(name, info);
       await refreshTunnels(TunnelService);
     } catch (e) {
       showToast($t('app.import_failed') + ': ' + errText(e));
@@ -649,13 +655,15 @@
     try {
       await TunnelService.DisconnectTunnels(names);
     } catch (err) {
+      // Some tunnels may have gone down before the failure; doConnectFinal
+      // refreshes on the success path, so only this path refreshes here.
       showToast($t('conflict.disconnect_failed', { error: errText(err) }));
+      await refreshTunnels(TunnelService);
+      await refreshStatus(TunnelService);
       return;
     } finally {
       conflictList = [];
       pendingConnectName = '';
-      await refreshTunnels(TunnelService);
-      await refreshStatus(TunnelService);
     }
     await doConnectFinal(target);
   }

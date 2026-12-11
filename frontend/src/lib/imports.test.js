@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fileBase64, sanitizeImportName, uniqueImportName, warningText, importedMessage } from './imports.js';
+import { fileBase64, sanitizeImportName, uniqueImportName, warningText, importedToast } from './imports.js';
 
 test('oversized picker files are rejected before reading bytes', async () => {
   let reads = 0;
@@ -47,12 +47,15 @@ test('warningText falls back to the English message without a translation', () =
   assert.equal(warningText([shared], () => 'lint.address_shared'), shared.message);
 });
 
-test('importedMessage appends the warning only when there is one', () => {
+test('importedToast appends the warning and lengthens the toast only when there is one', () => {
   const tr = makeTr(load('en'));
-  assert.equal(importedMessage('office-vpn', [], tr), 'Imported “office-vpn”');
-  assert.equal(importedMessage('office-vpn', null, tr), 'Imported “office-vpn”');
-  assert.equal(importedMessage('office-vpn', [shared], tr),
-    'Imported “office-vpn” — shares Address 10.66.66.2/32 with home-vpn');
+  const plain = { text: 'Imported “office-vpn”', ms: 3000 };
+  assert.deepEqual(importedToast('office-vpn', [], tr), plain);
+  assert.deepEqual(importedToast('office-vpn', null, tr), plain);
+  // Diagnostics the toast does not show must not lengthen it.
+  assert.deepEqual(importedToast('office-vpn', [{ code: 'mtu_high', message: 'x' }], tr), plain);
+  assert.deepEqual(importedToast('office-vpn', [shared], tr),
+    { text: 'Imported “office-vpn” — shares Address 10.66.66.2/32 with home-vpn', ms: 8000 });
 });
 
 test('warningText renders the bounded "and N more" form', () => {

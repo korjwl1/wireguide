@@ -56,10 +56,19 @@ export function warningText(diagnostics, tr) {
     .join('; ');
 }
 
-/** Toast text after a successful import, with any shared-Address note appended. */
-export function importedMessage(name, diagnostics, tr) {
+// Toast durations after an import: plain, and with a shared-Address note.
+const IMPORTED_MS = 3000;
+const IMPORTED_WARNING_MS = 8000;
+
+/**
+ * Toast after a successful import: { text, ms }. The text has any
+ * shared-Address note appended, and the longer duration applies only when
+ * there is such a note (other diagnostics are dropped, so they must not
+ * stretch the toast either).
+ */
+export function importedToast(name, diagnostics, tr) {
   const warning = warningText(diagnostics, tr);
   return warning
-    ? tr('app.imported_with_warning', { name, warning })
-    : tr('app.imported', { name });
+    ? { text: tr('app.imported_with_warning', { name, warning }), ms: IMPORTED_WARNING_MS }
+    : { text: tr('app.imported', { name }), ms: IMPORTED_MS };
 }
