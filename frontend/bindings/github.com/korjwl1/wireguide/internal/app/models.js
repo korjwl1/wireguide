@@ -444,6 +444,13 @@ export class DomainCheck {
              */
             this["search"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["mdns"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }

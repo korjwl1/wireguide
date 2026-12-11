@@ -26,7 +26,7 @@ func TestMixedDNSDefaultCannotBorrowSupplementalServerOwnership(t *testing.T) {
 		t.Fatalf("default LAN resolver masked by supplemental ownership: %+v", r)
 	}
 	r = RunDNSLeakTestForTunnels([][]string{{"10.0.0.53"}, {"127.0.0.1", "~missing.example"}})
-	if !r.Leaked || r.Error == "" {
+	if !r.Leaked || len(r.MissingMatchDomains) != 1 {
 		t.Fatalf("leak and incomplete configuration must both survive: %+v", r)
 	}
 }

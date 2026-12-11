@@ -22,7 +22,10 @@ type DNSLeakResult struct {
 	Leaked     bool        `json:"leaked"`
 	DNSServers []DNSServer `json:"dns_servers"`
 	TestDomain string      `json:"test_domain"`
-	Error      string      `json:"error,omitempty"`
+	// Error says the check could not complete. Split domains no tunnel
+	// resolver owns are not errors: they are in MissingMatchDomains and
+	// Domains, and SplitDNSSummary words them for the CLI.
+	Error string `json:"error,omitempty"`
 	// SplitMode is true when the tunnel uses split DNS ("~domain" entries):
 	// default system resolvers are expected there, so they are not leaks.
 	SplitMode           bool     `json:"split_mode,omitempty"`
@@ -35,9 +38,32 @@ type DNSLeakResult struct {
 // DomainCheck is the per-domain result of the split-DNS ownership check.
 type DomainCheck struct {
 	Domain     string `json:"domain"`
-	Resolver   string `json:"resolver,omitempty"` // nameserver the system routes the domain to
+	Resolver   string `json:"resolver,omitempty"` // tunnel nameserver when registered, else another nameserver serving the domain
 	Registered bool   `json:"registered"`         // an expected tunnel resolver owns the domain
 	Search     bool   `json:"search,omitempty"`   // plain search domain rather than a "~domain" entry
+	MDNS       bool   `json:"mdns,omitempty"`     // a nameserver-less mDNS resolver serves the domain (macOS "local")
+}
+
+// DomainCheck states, from DomainCheck.State.
+const (
+	DomainRegistered = "registered" // an expected tunnel resolver owns the domain
+	DomainOther      = "other"      // a nameserver other than the tunnel's serves the domain
+	DomainMDNS       = "mdns"       // only multicast DNS serves the domain
+	DomainAbsent     = "absent"     // no supplemental resolver for the domain
+)
+
+// State classifies the row; every presentation (summary, CLI, GUI) uses it
+// so they agree. A nameserver outranks mDNS when both serve the domain.
+func (c DomainCheck) State() string {
+	switch {
+	case c.Registered:
+		return DomainRegistered
+	case c.Resolver != "":
+		return DomainOther
+	case c.MDNS:
+		return DomainMDNS
+	}
+	return DomainAbsent
 }
 
 // DNSServer represents a detected DNS resolver.

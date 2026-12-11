@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseDnsEntries, dnsChip, tryVia, tryFailure, trySummary, diagNoteKey, domainLabel, domainState, domainBadgeKey, resolveHint,
+  parseDnsEntries, dnsChip, tryVia, tryFailure, trySummary, diagNoteKey, domainLabel, domainState, domainBadgeKey, resolveHint, splitSummary,
 } from './dns-mode.js';
 
 // Echoes key + params so the tests check which i18n key was chosen.
@@ -57,12 +57,30 @@ test('diagNoteKey is platform specific', () => {
 test('domain rows', () => {
   assert.equal(domainLabel({ domain: 'corp.example' }), '~corp.example');
   assert.equal(domainLabel({ domain: 'lan.example', search: true }), 'lan.example');
-  assert.equal(domainState({ registered: true, resolver: '10.66.66.1' }), 'ok');
-  assert.equal(domainState({ registered: false, resolver: '192.168.50.1' }), 'mismatch');
-  assert.equal(domainState({ registered: false }), 'missing');
+  assert.equal(domainState({ registered: true, resolver: '10.66.66.1' }), 'registered');
+  assert.equal(domainState({ registered: false, resolver: '192.168.50.1' }), 'other');
+  assert.equal(domainState({ registered: false, resolver: '192.168.50.1', mdns: true }), 'other');
+  assert.equal(domainState({ registered: false, mdns: true }), 'mdns');
+  assert.equal(domainState({ registered: false }), 'absent');
+  assert.equal(domainBadgeKey({ registered: false, mdns: true }), 'tools.dns_domain_mdns');
   assert.equal(domainBadgeKey({ registered: true, resolver: '10.66.66.1' }), 'tools.dns_domain_registered');
   assert.equal(domainBadgeKey({ registered: false, resolver: '192.168.50.1' }), 'tools.dns_domain_mismatch');
   assert.equal(domainBadgeKey({ registered: false }), 'tools.dns_domain_missing');
+});
+
+test('splitSummary groups unregistered domains through i18n keys', () => {
+  assert.deepEqual(splitSummary(tr, [
+    { domain: 'absent.lan' },
+    { domain: 'corp.example', registered: true, resolver: '10.66.66.1' },
+    { domain: 'intranet.example', resolver: '192.168.1.1' },
+    { domain: 'local', mdns: true },
+    { domain: 'lan', search: true },
+  ]), [
+    'tools.dns_split_absent{"domains":"~absent.lan, lan"}',
+    'tools.dns_split_other{"domains":"~intranet.example, ~local"}',
+  ]);
+  assert.deepEqual(splitSummary(tr, [{ domain: 'a.example', registered: true }]), []);
+  assert.deepEqual(splitSummary(tr, undefined), []);
 });
 
 test('resolveHint', () => {

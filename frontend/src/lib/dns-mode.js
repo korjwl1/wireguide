@@ -79,20 +79,41 @@ export function domainLabel(d) {
   return d.search ? d.domain : '~' + d.domain;
 }
 
-// domainState: 'ok' (tunnel resolver owns it), 'mismatch' (another resolver
-// owns it) or 'missing' (no supplemental resolver at all).
+// domainState mirrors diag.DomainCheck.State: 'registered' (tunnel resolver
+// owns it), 'other' (another nameserver serves it), 'mdns' (only multicast
+// DNS serves it, macOS "local") or 'absent' (no supplemental resolver).
 export function domainState(d) {
-  if (d.registered) return 'ok';
-  return d.resolver ? 'mismatch' : 'missing';
+  if (d.registered) return 'registered';
+  if (d.resolver) return 'other';
+  return d.mdns ? 'mdns' : 'absent';
 }
 
 // domainBadgeKey: i18n key of a domain row's badge, one per domainState.
 export function domainBadgeKey(d) {
   return {
-    ok: 'tools.dns_domain_registered',
-    mismatch: 'tools.dns_domain_mismatch',
-    missing: 'tools.dns_domain_missing',
+    registered: 'tools.dns_domain_registered',
+    other: 'tools.dns_domain_mismatch',
+    mdns: 'tools.dns_domain_mdns',
+    absent: 'tools.dns_domain_missing',
   }[domainState(d)];
+}
+
+// splitSummary: localised lines for the unregistered split-DNS domains, one
+// for domains without a supplemental resolver and one for domains another
+// resolver (nameserver or mDNS) serves; the same grouping as
+// diag.SplitDNSSummary. Empty when every domain is registered.
+export function splitSummary(tr, domains) {
+  const absent = [];
+  const other = [];
+  for (const d of domains || []) {
+    const state = domainState(d);
+    if (state === 'absent') absent.push(domainLabel(d));
+    else if (state !== 'registered') other.push(domainLabel(d));
+  }
+  const lines = [];
+  if (absent.length) lines.push(tr('tools.dns_split_absent', { domains: absent.join(', ') }));
+  if (other.length) lines.push(tr('tools.dns_split_other', { domains: other.join(', ') }));
+  return lines;
 }
 
 // resolveHint: placeholder example built from the first ~domain, if any.

@@ -23,6 +23,7 @@ type DomainCheck struct {
 	Resolver   string `json:"resolver,omitempty"`
 	Registered bool   `json:"registered"`
 	Search     bool   `json:"search,omitempty"`
+	MDNS       bool   `json:"mdns,omitempty"`
 }
 
 // ResolveResult mirrors diag.ResolveResult.
@@ -81,7 +82,7 @@ func (s *TunnelService) RunDNSLeakTest() (*DNSLeakResult, error) {
 		MissingMatchDomains: r.MissingMatchDomains,
 	}
 	for _, d := range r.Domains {
-		out.Domains = append(out.Domains, DomainCheck{Domain: d.Domain, Resolver: d.Resolver, Registered: d.Registered, Search: d.Search})
+		out.Domains = append(out.Domains, DomainCheck{Domain: d.Domain, Resolver: d.Resolver, Registered: d.Registered, Search: d.Search, MDNS: d.MDNS})
 	}
 	for _, srv := range r.DNSServers {
 		out.DNSServers = append(out.DNSServers, DNSServer{
