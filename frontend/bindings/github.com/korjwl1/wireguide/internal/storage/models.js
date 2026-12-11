@@ -225,8 +225,9 @@ export class Settings {
         }
         if (!("tunnel_backend" in $$source)) {
             /**
-             * TunnelBackend selects the WireGuard data plane: "userspace" (wireguard-go
-             * + Wintun, default) or "kernel" (WireGuardNT, Windows only). It applies to
+             * TunnelBackend selects the WireGuard data plane: "userspace" (wireguard-go,
+             * with Wintun on Windows; default) or "kernel" (WireGuardNT on Windows, the
+             * in-kernel module on Linux; macOS has no kernel backend). It applies to
              * tunnels connected after the setting changes.
              * @member
              * @type {string}
