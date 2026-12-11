@@ -21,28 +21,30 @@ import * as update$0 from "../../../../korjwl1/wireguide/internal/update/models.
 
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
-        "files-dropped": $$createType0,
-        "helper": $$createType1,
-        "log": $$createType2,
-        "reconnect": $$createType3,
-        "recovery_warning": $$createType4,
-        "settings_changed": $$createType5,
-        "status": $$createType6,
-        "update-available": $$createType7,
-        "update_progress": $$createType0,
-        "window_visibility": $$createType8,
+        "connect_request": $$createType0,
+        "files-dropped": $$createType1,
+        "helper": $$createType2,
+        "log": $$createType3,
+        "reconnect": $$createType4,
+        "recovery_warning": $$createType5,
+        "settings_changed": $$createType6,
+        "status": $$createType7,
+        "update-available": $$createType8,
+        "update_progress": $$createType1,
+        "window_visibility": $$createType9,
     }));
 }
 
 // Private type creation functions
-const $$createType0 = $Create.Map($Create.Any, $Create.Any);
-const $$createType1 = gui$0.HelperEvent.createFrom;
-const $$createType2 = ipc$0.LogEntry.createFrom;
-const $$createType3 = gui$0.ReconnectEvent.createFrom;
-const $$createType4 = ipc$0.RecoveryWarningPayload.createFrom;
-const $$createType5 = ipc$0.SettingsChangedPayload.createFrom;
-const $$createType6 = domain$0.ConnectionStatus.createFrom;
-const $$createType7 = update$0.UpdateInfo.createFrom;
-const $$createType8 = gui$0.WindowVisibilityEvent.createFrom;
+const $$createType0 = gui$0.ConnectRequestEvent.createFrom;
+const $$createType1 = $Create.Map($Create.Any, $Create.Any);
+const $$createType2 = gui$0.HelperEvent.createFrom;
+const $$createType3 = ipc$0.LogEntry.createFrom;
+const $$createType4 = gui$0.ReconnectEvent.createFrom;
+const $$createType5 = ipc$0.RecoveryWarningPayload.createFrom;
+const $$createType6 = ipc$0.SettingsChangedPayload.createFrom;
+const $$createType7 = domain$0.ConnectionStatus.createFrom;
+const $$createType8 = update$0.UpdateInfo.createFrom;
+const $$createType9 = gui$0.WindowVisibilityEvent.createFrom;
 
 configure();

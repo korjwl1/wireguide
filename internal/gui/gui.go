@@ -69,6 +69,7 @@ func init() {
 	application.RegisterEvent[struct{}]("tunnels_changed")
 	application.RegisterEvent[ipc.RecoveryWarningPayload]("recovery_warning")
 	application.RegisterEvent[WindowVisibilityEvent]("window_visibility")
+	application.RegisterEvent[ConnectRequestEvent]("connect_request")
 }
 
 // Run starts the GUI process. Blocks until the Wails app exits.

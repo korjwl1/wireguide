@@ -7,6 +7,38 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * ConnectRequestEvent asks the window to connect a tunnel through its own
+ * connect flow (conflict check and warning dialog).
+ */
+export class ConnectRequestEvent {
+    /**
+     * Creates a new ConnectRequestEvent instance.
+     * @param {Partial<ConnectRequestEvent>} [$$source = {}] - The source object to create the ConnectRequestEvent.
+     */
+    constructor($$source = {}) {
+        if (!("tunnel_name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["tunnel_name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ConnectRequestEvent instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {ConnectRequestEvent}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ConnectRequestEvent(/** @type {Partial<ConnectRequestEvent>} */($$parsedSource));
+    }
+}
+
+/**
  * HelperEvent notifies the frontend about helper process health changes.
  */
 export class HelperEvent {

@@ -236,6 +236,14 @@
       await applyFirewallSettings();
     });
 
+    // The tray found conflicts for a tunnel it was asked to connect and
+    // cannot show the warning itself; run the normal connect flow here,
+    // which re-checks and shows the dialog.
+    appEvents.on('connect_request', (event) => {
+      const name = event.data?.tunnel_name;
+      if (name) doConnect(name);
+    });
+
     appEvents.on('automation_skipped', (event) => {
       const { tunnel_name, reason } = event.data || {};
       if (reason === 'lan_overlap') {
