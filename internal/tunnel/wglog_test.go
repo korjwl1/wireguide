@@ -94,12 +94,11 @@ func (f *fakeClock) advance(d time.Duration) {
 // newTestWGEngine returns a userspace-style Engine (no device) with a
 // limiter, and the wireguard-go logger bound to it.
 func newTestWGEngine(window time.Duration, clock *fakeClock) (*Engine, *device.Logger) {
-	lim := newWGLogLimiter()
+	logger, lim := newWireguardSlogLogger(testWGIface)
 	lim.window = window
 	if clock != nil {
 		lim.now = clock.now
 	}
-	logger := newWireguardSlogLogger(testWGIface, lim)
 	return &Engine{ifaceName: testWGIface, logLimiter: lim}, logger
 }
 
@@ -140,8 +139,8 @@ func TestWGLogRepeatsSuppressedUntilNextEmission(t *testing.T) {
 
 func TestWGLogTimerFlushesHeldBackRepeats(t *testing.T) {
 	c := captureWGLog(t)
-	// Frozen clock: every call is inside the window; only AfterFunc is real.
-	e, log := newTestWGEngine(50*time.Millisecond, &fakeClock{t: time.Unix(1000, 0)})
+	// Real clock and timer: the repeats fall inside the 50ms window.
+	e, log := newTestWGEngine(50*time.Millisecond, nil)
 	defer e.Close()
 
 	for i := 0; i < 3; i++ {
@@ -290,4 +289,75 @@ func TestWGLogConcurrentUseAndClose(t *testing.T) {
 	}
 	wg.Wait()
 	e.Close()
+}
+
+func TestWGLogFlushWaitsForEachKeysWindow(t *testing.T) {
+	c := captureWGLog(t)
+	t0 := time.Unix(1000, 0)
+	clock := &fakeClock{t: t0}
+	e, log := newTestWGEngine(time.Minute, clock)
+	defer e.Close()
+
+	log.Errorf("%v", "A") // A written at t0
+	clock.advance(time.Second)
+	log.Errorf("%v", "A") // A held back; its window ends at t0+60s
+	clock.advance(49 * time.Second)
+	log.Errorf("%v", "B") // B written at t0+50s
+	clock.advance(5 * time.Second)
+	log.Errorf("%v", "B") // B held back; its window ends at t0+110s
+
+	// The timer waits for A's window, the earlier of the two.
+	e.logLimiter.mu.Lock()
+	timerAt := e.logLimiter.timerAt
+	e.logLimiter.mu.Unlock()
+	if want := t0.Add(time.Minute); !timerAt.Equal(want) {
+		t.Fatalf("timer armed for %v, want %v", timerAt, want)
+	}
+
+	clock.advance(6 * time.Second) // t0+61s
+	e.logLimiter.flush()
+	e.logLimiter.mu.Lock()
+	timerAt = e.logLimiter.timerAt
+	e.logLimiter.mu.Unlock()
+	if want := t0.Add(110 * time.Second); !timerAt.Equal(want) {
+		t.Fatalf("timer re-armed for %v, want %v (B's window end)", timerAt, want)
+	}
+	got := c.records()
+	if len(got) != 3 || got[2].msg != "[wg:"+testWGIface+"] A" || got[2].suppressed != 1 {
+		t.Fatalf("records after A's window = %+v, want only A's summary added", got)
+	}
+
+	clock.advance(50 * time.Second) // t0+111s
+	e.logLimiter.flush()
+	got = c.records()
+	if len(got) != 4 || got[3].msg != "[wg:"+testWGIface+"] B" || got[3].suppressed != 1 {
+		t.Fatalf("records after B's window = %+v, want B's summary added", got)
+	}
+}
+
+func TestWGLogTimerMovesToEarlierWindowEnd(t *testing.T) {
+	captureWGLog(t)
+	t0 := time.Unix(1000, 0)
+	clock := &fakeClock{t: t0}
+	e, log := newTestWGEngine(time.Minute, clock)
+	defer e.Close()
+	timerAt := func() time.Time {
+		e.logLimiter.mu.Lock()
+		defer e.logLimiter.mu.Unlock()
+		return e.logLimiter.timerAt
+	}
+
+	log.Errorf("%v", "A") // A's window ends at t0+60s
+	clock.advance(10 * time.Second)
+	log.Errorf("%v", "B") // B's window ends at t0+70s
+	clock.advance(time.Second)
+	log.Errorf("%v", "B")
+	if want := t0.Add(70 * time.Second); !timerAt().Equal(want) {
+		t.Fatalf("timer armed for %v, want %v", timerAt(), want)
+	}
+	clock.advance(9 * time.Second)
+	log.Errorf("%v", "A")
+	if want := t0.Add(time.Minute); !timerAt().Equal(want) {
+		t.Fatalf("timer armed for %v, want %v", timerAt(), want)
+	}
 }

@@ -194,8 +194,7 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 	// Use a verbose logger routed to slog so handshake failures / peer
 	// rejections / MTU issues aren't invisible. Previously this was
 	// LogLevelSilent which made debugging impossible.
-	logLimiter := newWGLogLimiter()
-	logger := newWireguardSlogLogger(ifaceName, logLimiter)
+	logger, logLimiter := newWireguardSlogLogger(ifaceName)
 	bind, err := newPlatformBind(ifaceName)
 	if err != nil {
 		tunDev.Close()
@@ -522,10 +521,11 @@ func keyToHex(b64Key string) (string, error) {
 // problem. Errorf stays at Warn because that surfaces peer rejections,
 // bad packet formats, and rekey failures that the user always needs to see.
 //
-// Errorf lines pass through lim (see wgLogLimiter); every Warn record
-// carries component=wireguard-go and iface=<ifaceName>, plus
-// suppressed_repeats=N when N earlier occurrences were held back.
-func newWireguardSlogLogger(ifaceName string, lim *wgLogLimiter) *device.Logger {
+// Errorf lines pass through the returned limiter (see wgLogLimiter), which
+// the caller must close with the engine; every Warn record carries
+// component=wireguard-go and iface=<ifaceName>, plus suppressed_repeats=N
+// when N earlier occurrences were held back.
+func newWireguardSlogLogger(ifaceName string) (*device.Logger, *wgLogLimiter) {
 	prefix := "[wg:" + ifaceName + "] "
 	warn := func(msg string, suppressed int) {
 		attrs := []any{"component", "wireguard-go", "iface", ifaceName}
@@ -534,9 +534,9 @@ func newWireguardSlogLogger(ifaceName string, lim *wgLogLimiter) *device.Logger 
 		}
 		slog.Warn(prefix+msg, attrs...)
 	}
-	lim.report = func(format string, args []any, suppressed int) {
+	lim := newWGLogLimiter(func(format string, args []any, suppressed int) {
 		warn(fmt.Sprintf(format, args...), suppressed)
-	}
+	})
 	return &device.Logger{
 		Verbosef: func(format string, args ...any) {
 			slog.Debug(prefix + fmt.Sprintf(format, args...))
@@ -548,5 +548,5 @@ func newWireguardSlogLogger(ifaceName string, lim *wgLogLimiter) *device.Logger 
 			}
 			warn(fmt.Sprintf(format, args...), n)
 		},
-	}
+	}, lim
 }

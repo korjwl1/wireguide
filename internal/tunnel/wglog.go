@@ -34,19 +34,21 @@ func wgLogKey(format string, args []any) string {
 // window of the last written line are held back: counted, not formatted.
 // suppressed_repeats=N means N occurrences were held back since the
 // previous line written for that key. The count rides on the next line
-// written for that key, or is written by a flush (window after suppression
-// begins, or on close) as the text of the most recent held-back
-// occurrence. After close every line is written unlimited and no flush
-// runs.
+// written for that key, or is written by a flush (once that key's window
+// has passed, or on close) as the text of the most recent held-back
+// occurrence. One timer serves all keys: it is armed for the earliest
+// window end among keys with held-back lines. After close every line is
+// written unlimited and no flush runs.
 type wgLogLimiter struct {
 	window time.Duration
 	now    func() time.Time
-	// report writes one line; set by newWireguardSlogLogger.
+	// report writes one line.
 	report func(format string, args []any, suppressed int)
 
 	mu      sync.Mutex
 	entries map[string]*wgLogEntry
 	timer   *time.Timer
+	timerAt time.Time // when timer fires (by now); zero when timer is nil
 	closed  bool
 }
 
@@ -58,11 +60,11 @@ type wgLogEntry struct {
 	args   []any
 }
 
-func newWGLogLimiter() *wgLogLimiter {
+func newWGLogLimiter(report func(format string, args []any, suppressed int)) *wgLogLimiter {
 	return &wgLogLimiter{
 		window:  wgLogRepeatWindow,
 		now:     time.Now,
-		report:  func(string, []any, int) {},
+		report:  report,
 		entries: make(map[string]*wgLogEntry),
 	}
 }
@@ -88,28 +90,50 @@ func (l *wgLogLimiter) allow(key, format string, args []any) (bool, int) {
 	}
 	e.suppressed++
 	e.format, e.args = format, args
-	if l.timer == nil {
-		l.timer = time.AfterFunc(l.window, l.flush)
-	}
+	l.armLocked(now, e.written.Add(l.window))
 	return false, 0
 }
 
-// flush writes every held-back line. It runs from the window timer.
+// armLocked makes sure the timer fires no later than at.
+func (l *wgLogLimiter) armLocked(now, at time.Time) {
+	if l.timer != nil && !at.Before(l.timerAt) {
+		return
+	}
+	if l.timer != nil {
+		l.timer.Stop()
+	}
+	l.timer = time.AfterFunc(max(at.Sub(now), 0), l.flush)
+	l.timerAt = at
+}
+
+// flush writes the held-back lines of every key whose window has passed,
+// forgets idle keys, and re-arms the timer for the earliest remaining
+// window end. It runs from the timer.
 func (l *wgLogLimiter) flush() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.timer = nil
 	if l.closed {
 		return
 	}
+	l.timer, l.timerAt = nil, time.Time{}
 	now := l.now()
+	var next time.Time
 	for key, e := range l.entries {
-		if e.suppressed > 0 {
+		end := e.written.Add(l.window)
+		switch {
+		case now.Before(end):
+			if e.suppressed > 0 && (next.IsZero() || end.Before(next)) {
+				next = end
+			}
+		case e.suppressed > 0:
 			l.report(e.format, e.args, e.suppressed)
 			e.written, e.suppressed, e.format, e.args = now, 0, "", nil
-		} else if now.Sub(e.written) >= l.window {
+		default:
 			delete(l.entries, key)
 		}
+	}
+	if !next.IsZero() {
+		l.armLocked(now, next)
 	}
 }
 
@@ -125,7 +149,7 @@ func (l *wgLogLimiter) close() {
 	l.closed = true
 	if l.timer != nil {
 		l.timer.Stop()
-		l.timer = nil
+		l.timer, l.timerAt = nil, time.Time{}
 	}
 	for _, e := range l.entries {
 		if e.suppressed > 0 {
