@@ -167,6 +167,8 @@ export function startAutomationPolling(TunnelService) {
   service = TunnelService;
   generation++;
   wantFast = false;
+  // The window can already be hidden at start (e.g. launched to the tray).
+  windowVisible.set(!isHidden());
   refreshAutomationPreview();
   if (!timer) schedule();
   document.addEventListener('visibilitychange', onVisibility);

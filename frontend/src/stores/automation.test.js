@@ -367,3 +367,17 @@ test('windowVisible follows the tray hide/show event and document visibility', a
     stopAutomationPolling();
   }
 });
+
+test('windowVisible starts from the document state when polling starts hidden', async () => {
+  try {
+    document.visibilityState = 'hidden';
+    startAutomationPolling({ async GetAutomationPreview() { return null; } });
+    assert.equal(get(windowVisible), false, 'started while hidden');
+    document.visibilityState = 'visible';
+    documentListeners.get('visibilitychange')();
+    assert.equal(get(windowVisible), true, 'shown later');
+  } finally {
+    document.visibilityState = 'visible';
+    stopAutomationPolling();
+  }
+});
