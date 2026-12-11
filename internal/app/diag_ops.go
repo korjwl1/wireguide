@@ -12,8 +12,31 @@ type DNSLeakResult struct {
 	TestDomain string      `json:"test_domain"`
 	Error      string      `json:"error,omitempty"`
 
-	SplitMode           bool     `json:"split_mode,omitempty"`
-	MissingMatchDomains []string `json:"missing_match_domains,omitempty"`
+	SplitMode           bool          `json:"split_mode,omitempty"`
+	MissingMatchDomains []string      `json:"missing_match_domains,omitempty"`
+	Domains             []DomainCheck `json:"domains,omitempty"`
+}
+
+// DomainCheck mirrors diag.DomainCheck.
+type DomainCheck struct {
+	Domain     string `json:"domain"`
+	Resolver   string `json:"resolver,omitempty"`
+	Registered bool   `json:"registered"`
+	Search     bool   `json:"search,omitempty"`
+}
+
+// ResolveResult mirrors diag.ResolveResult.
+type ResolveResult struct {
+	Name        string   `json:"name"`
+	Addrs       []string `json:"addrs,omitempty"`
+	Resolver    string   `json:"resolver,omitempty"`
+	MatchDomain string   `json:"match_domain,omitempty"`
+	NotFound    bool     `json:"not_found,omitempty"`
+	TimedOut    bool     `json:"timed_out,omitempty"`
+	TimeoutMs   int64    `json:"timeout_ms"`
+	DurationMs  float64  `json:"duration_ms"`
+	Error       string   `json:"error,omitempty"`
+	ErrorCode   string   `json:"error_code,omitempty"`
 }
 
 // DNSServer mirrors diag.DNSServer.
@@ -59,6 +82,9 @@ func (s *TunnelService) RunDNSLeakTest() (*DNSLeakResult, error) {
 		SplitMode:           r.SplitMode,
 		MissingMatchDomains: r.MissingMatchDomains,
 	}
+	for _, d := range r.Domains {
+		out.Domains = append(out.Domains, DomainCheck{Domain: d.Domain, Resolver: d.Resolver, Registered: d.Registered, Search: d.Search})
+	}
 	for _, srv := range r.DNSServers {
 		out.DNSServers = append(out.DNSServers, DNSServer{
 			IP:       srv.IP,
@@ -87,4 +113,19 @@ func (s *TunnelService) GetRoutingTable() ([]RouteEntry, error) {
 		})
 	}
 	return out, nil
+}
+
+// ResolveHost resolves name with Go's default resolver (libSystem's
+// getaddrinfo on macOS), which, unlike dig/nslookup, honours split-DNS
+// supplemental resolvers, and reports which resolver the system routes the
+// name to (from the resolver configuration, not from the answer). The whole
+// call is bounded by diag.ProbeTimeout and cancelled when the service shuts
+// down.
+func (s *TunnelService) ResolveHost(name string) *ResolveResult {
+	r := diag.Resolve(s.lifetimeContext(), name)
+	return &ResolveResult{
+		Name: r.Name, Addrs: r.Addrs, Resolver: r.Resolver, MatchDomain: r.MatchDomain,
+		NotFound: r.NotFound, TimedOut: r.TimedOut, TimeoutMs: r.TimeoutMs, DurationMs: r.DurationMs,
+		Error: r.Error, ErrorCode: r.ErrorCode,
+	}
 }

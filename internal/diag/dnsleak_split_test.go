@@ -61,7 +61,7 @@ func TestParseScutilDNS(t *testing.T) {
 func TestEvaluateSplitDNS(t *testing.T) {
 	blocks := parseScutilDNS(scutilSample)
 	p := domain.ParseDNSEntries([]string{"192.168.1.1", "~intranet.example", "~1.168.192.in-addr.arpa", "~corp.lan", "~absent.lan"})
-	missing := evaluateSplitDNS(blocks, p)
+	missing := missingOf(splitDomainChecks(blocks, []domain.DNSEntries{p}))
 	// corp.lan only exists in the scoped section, which does not count.
 	want := []string{"absent.lan", "corp.lan"}
 	if !reflect.DeepEqual(missing, want) {
@@ -69,7 +69,7 @@ func TestEvaluateSplitDNS(t *testing.T) {
 	}
 	// A resolver for the domain pointing at some other server does not count.
 	p2 := domain.ParseDNSEntries([]string{"10.9.9.9", "~intranet.example"})
-	if m := evaluateSplitDNS(blocks, p2); len(m) != 1 {
+	if m := missingOf(splitDomainChecks(blocks, []domain.DNSEntries{p2})); len(m) != 1 {
 		t.Fatalf("wrong-server resolver accepted: %v", m)
 	}
 }
