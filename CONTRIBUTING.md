@@ -43,6 +43,9 @@ produce different output and CI rejects the drift:
 go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -clean=true
 ```
 
+`task dev` and `task build` also regenerate the bindings, using whatever
+`wails3` is on your `PATH`, so that binary must be v3.1.0 (`wails3 version`).
+
 ### Project Structure
 
 - `internal/helper/` — Privileged daemon (runs as root), Automation evaluation
