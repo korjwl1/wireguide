@@ -31,6 +31,15 @@ export class SSIDPermissionStatus {
              */
             this["has_permission"] = false;
         }
+        if (!("location_auth" in $$source)) {
+            /**
+             * LocationAuth is this process's Location Services state
+             * (LocationAuthorization) at the time of the check.
+             * @member
+             * @type {string}
+             */
+            this["location_auth"] = "";
+        }
 
         Object.assign(this, $$source);
     }

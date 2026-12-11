@@ -1,18 +1,48 @@
 #import <CoreWLAN/CoreWLAN.h>
 #import <CoreLocation/CoreLocation.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 
-// WGLocationDelegate handles CLLocationManager authorization callbacks.
-// Kept alive as a static so ARC doesn't release it.
+// gLocStatus holds this process's Location Services state as last reported
+// by gLocManager: a CLAuthorizationStatus (0 not determined, 1 restricted,
+// 2 denied, 3/4 authorized), -2 when Location Services is off for the
+// whole Mac, or -1 before the first report (and always in a process that
+// never calls cwRequestLocationAuthorization, such as the helper).
+static _Atomic int gLocStatus = -1;
+
+// wgPublishLocationStatus records raw in gLocStatus and reports it to Go.
+// It runs the work on a private serial queue so reports keep their order
+// and +locationServicesEnabled (an XPC round trip that Apple warns against
+// on the main thread) is only called off the main thread, inside an
+// autorelease pool. That class method is only consulted for "denied",
+// because a system-wide off switch is reported to the app as denied.
+static void wgPublishLocationStatus(int raw) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("wireguide.location-status", DISPATCH_QUEUE_SERIAL);
+    });
+    dispatch_async(queue, ^{
+        @autoreleasepool {
+            extern void goLocationAuthChanged(int);
+            int status = raw;
+            if (status == (int)kCLAuthorizationStatusDenied && ![CLLocationManager locationServicesEnabled]) {
+                status = -2;
+            }
+            atomic_store(&gLocStatus, status);
+            goLocationAuthChanged(status);
+        }
+    });
+}
+
+// WGLocationDelegate receives gLocManager's authorization changes on the
+// main thread. CoreLocation documents this callback for changes to the
+// app's own setting and to the system-wide Location Services switch.
 @interface WGLocationDelegate : NSObject <CLLocationManagerDelegate>
 @end
 @implementation WGLocationDelegate
 - (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
-    // no-op — we only need the app to appear in Location Services list
-}
-// Legacy callback for macOS < 11
-- (void)locationManager:(CLLocationManager *)manager
-    didChangeAuthorizationStatus:(CLAuthorizationStatus)status {
+    wgPublishLocationStatus((int)manager.authorizationStatus);
 }
 @end
 
@@ -20,16 +50,24 @@ static CLLocationManager *gLocManager = nil;
 static WGLocationDelegate *gLocDelegate = nil;
 
 // cwRequestLocationAuthorization triggers the CoreLocation authorization flow
-// so this .app bundle appears in System Settings → Location Services.
-// Must be dispatched to the main thread; safe to call multiple times.
+// so this .app bundle appears in System Settings → Location Services, and
+// seeds gLocStatus from the new manager. Must be dispatched to the main
+// thread; safe to call multiple times.
 void cwRequestLocationAuthorization(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gLocManager != nil) return;
         gLocDelegate = [[WGLocationDelegate alloc] init];
         gLocManager = [[CLLocationManager alloc] init];
         gLocManager.delegate = gLocDelegate;
+        wgPublishLocationStatus((int)gLocManager.authorizationStatus);
         [gLocManager requestWhenInUseAuthorization];
     });
+}
+
+// cwLocationAuthorizationStatus returns gLocStatus. It reads one atomic
+// int: no CoreLocation call, no XPC, safe on any thread.
+int cwLocationAuthorizationStatus(void) {
+    return atomic_load(&gLocStatus);
 }
 
 const char* cwCurrentSSID(void) {
