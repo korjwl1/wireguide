@@ -108,6 +108,19 @@ func AddressConflicts(newAddrs []string, active map[string][]string) []ConflictI
 	return out
 }
 
+// ActiveAddresses picks the Address lists of the active tunnels out of all
+// saved ones (name → Address list), leaving out exclude, the tunnel being
+// connected. Active names without a saved config are skipped.
+func ActiveAddresses(saved map[string][]string, active []string, exclude string) map[string][]string {
+	out := make(map[string][]string, len(active))
+	for _, n := range active {
+		if a, ok := saved[n]; ok && n != exclude {
+			out[n] = a
+		}
+	}
+	return out
+}
+
 func appendUnique(dst, src []string) []string {
 	seen := make(map[string]struct{}, len(dst))
 	for _, s := range dst {

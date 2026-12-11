@@ -242,13 +242,7 @@ func cliAddressConflicts(c *ipc.Client, store *storage.TunnelStore, name string,
 	if err != nil {
 		return nil
 	}
-	active := make(map[string][]string, len(resp.Names))
-	for _, n := range resp.Names {
-		if a, ok := saved[n]; ok && n != name {
-			active[n] = a
-		}
-	}
-	return diag.AddressConflicts(addrs, active)
+	return diag.AddressConflicts(addrs, diag.ActiveAddresses(saved, resp.Names, name))
 }
 
 // conflictWarning is the stderr line for one pre-connect conflict.

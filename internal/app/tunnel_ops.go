@@ -82,19 +82,7 @@ func (s *TunnelService) addressConflicts(name string, cfg *config.WireGuardConfi
 	if err != nil {
 		return nil
 	}
-	return diag.AddressConflicts(cfg.Interface.Address, activeAddresses(saved, resp.Names, name))
-}
-
-// activeAddresses picks the Address lists of the active tunnels out of all
-// saved ones, leaving out exclude (the tunnel being connected).
-func activeAddresses(saved map[string][]string, active []string, exclude string) map[string][]string {
-	out := make(map[string][]string, len(active))
-	for _, n := range active {
-		if a, ok := saved[n]; ok && n != exclude {
-			out[n] = a
-		}
-	}
-	return out
+	return diag.AddressConflicts(cfg.Interface.Address, diag.ActiveAddresses(saved, resp.Names, name))
 }
 
 // Connect loads a tunnel config from local storage and asks the helper to

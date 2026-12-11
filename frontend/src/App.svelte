@@ -241,7 +241,9 @@
     // which re-checks and shows the dialog.
     appEvents.on('connect_request', (event) => {
       const name = event.data?.tunnel_name;
-      if (name) doConnect(name);
+      // A conflict dialog already open belongs to another request; replacing
+      // its target would connect a tunnel the user did not confirm.
+      if (name && !showConflictWarning) doConnect(name);
     });
 
     appEvents.on('automation_skipped', (event) => {

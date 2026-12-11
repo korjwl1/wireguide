@@ -50,3 +50,11 @@ func TestNormalizeCIDR(t *testing.T) {
 		t.Error("should keep existing CIDR")
 	}
 }
+
+func TestActiveAddresses(t *testing.T) {
+	saved := map[string][]string{"home": {"10.0.0.2/32"}, "office": {"10.0.0.2/32"}, "idle": {"10.0.0.2/32"}}
+	got := ActiveAddresses(saved, []string{"home", "office", "gone"}, "office")
+	if len(got) != 1 || got["home"] == nil {
+		t.Fatalf("got %v", got)
+	}
+}
