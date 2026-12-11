@@ -49,14 +49,14 @@ func TestResolveWith(t *testing.T) {
 		},
 		resolvers: staticResolvers,
 	}
-	if r := resolveWith(context.Background(), nx, "x.intranet.example"); !r.NotFound || r.ErrorCode != ResolveErrNotFound || r.Resolver != "192.168.1.1" {
+	if r := resolveWith(context.Background(), nx, "x.intranet.example"); r.ErrorCode != ResolveErrNotFound || r.Resolver != "192.168.1.1" {
 		t.Fatalf("%+v", r)
 	}
 	to := resolveDeps{
 		lookup:    func(context.Context, string) ([]string, error) { return nil, context.DeadlineExceeded },
 		resolvers: func(context.Context) ([]scutilResolver, error) { return nil, errors.New("n/a") },
 	}
-	if r := resolveWith(context.Background(), to, "slow.example"); !r.TimedOut || r.ErrorCode != ResolveErrTimeout || r.Resolver != "" || r.TimeoutMs != ProbeTimeout.Milliseconds() {
+	if r := resolveWith(context.Background(), to, "slow.example"); r.ErrorCode != ResolveErrTimeout || r.Resolver != "" || r.TimeoutMs != ProbeTimeout.Milliseconds() || r.Error != "no answer within 3s" {
 		t.Fatalf("%+v", r)
 	}
 	failed := resolveDeps{
@@ -68,6 +68,27 @@ func TestResolveWith(t *testing.T) {
 	}
 	if r := resolveWith(context.Background(), ok, "bad name"); r.ErrorCode != ResolveErrInvalidName {
 		t.Fatal("invalid name accepted")
+	}
+}
+
+// A caller deadline shorter than ProbeTimeout is the budget reported, both in
+// TimeoutMs and in the timeout message.
+func TestResolveWithParentDeadline(t *testing.T) {
+	d := resolveDeps{
+		lookup: func(ctx context.Context, _ string) ([]string, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		resolvers: staticResolvers,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	r := resolveWith(ctx, d, "slow.intranet.example")
+	if r.ErrorCode != ResolveErrTimeout || r.TimeoutMs <= 0 || r.TimeoutMs > 200 {
+		t.Fatalf("%+v", r)
+	}
+	if want := "no answer within " + (time.Duration(r.TimeoutMs) * time.Millisecond).String(); r.Error != want {
+		t.Fatalf("error = %q, want %q", r.Error, want)
 	}
 }
 

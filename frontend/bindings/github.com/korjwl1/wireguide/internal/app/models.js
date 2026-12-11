@@ -444,6 +444,21 @@ export class DomainCheck {
              */
             this["search"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["mdns"] = undefined;
+        }
+        if (!("state" in $$source)) {
+            /**
+             * State is diag.DomainCheck.State(): registered, other, mdns or absent.
+             * @member
+             * @type {string}
+             */
+            this["state"] = "";
+        }
 
         Object.assign(this, $$source);
     }
@@ -573,20 +588,6 @@ export class ResolveResult {
              * @type {string | undefined}
              */
             this["match_domain"] = undefined;
-        }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {boolean | undefined}
-             */
-            this["not_found"] = undefined;
-        }
-        if (/** @type {any} */(false)) {
-            /**
-             * @member
-             * @type {boolean | undefined}
-             */
-            this["timed_out"] = undefined;
         }
         if (!("timeout_ms" in $$source)) {
             /**
