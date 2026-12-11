@@ -7,10 +7,20 @@ import (
 	"github.com/korjwl1/wireguide/internal/storage"
 )
 
-func newHistoryTestService(t *testing.T) *TunnelService {
+// newTestHistoryStore returns a history store in a fresh TempDir whose
+// pending writes are flushed when the test ends. Cleanups run last-in
+// first-out, so the flush runs before the TempDir is removed and no
+// deferred flush lands in the directory during or after its removal.
+func newTestHistoryStore(t *testing.T) *storage.HistoryStore {
 	t.Helper()
 	hs := storage.NewHistoryStore(t.TempDir())
-	return &TunnelService{historyStore: hs, clients: ipc.NewClientHolder(nil)}
+	t.Cleanup(hs.Flush)
+	return hs
+}
+
+func newHistoryTestService(t *testing.T) *TunnelService {
+	t.Helper()
+	return &TunnelService{historyStore: newTestHistoryStore(t), clients: ipc.NewClientHolder(nil)}
 }
 
 func lastSession(t *testing.T, s *TunnelService) storage.Session {

@@ -48,7 +48,7 @@ func fakeHelperService(t *testing.T, initial ConnectionStatus) (*TunnelService, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	return NewTunnelService(nil, storage.NewSettingsStore(t.TempDir()), storage.NewHistoryStore(t.TempDir()), ipc.NewClientHolder(client)), f
+	return NewTunnelService(nil, storage.NewSettingsStore(t.TempDir()), newTestHistoryStore(t), ipc.NewClientHolder(client)), f
 }
 
 func TestShortSessionClosesWithoutAFollowupBroadcast(t *testing.T) {
