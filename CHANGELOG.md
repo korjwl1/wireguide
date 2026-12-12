@@ -4,6 +4,8 @@ All notable changes to WireGuide will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-12
+
 ### Added
 - **Shared Address warning (#79, #86)** - connecting a tunnel whose interface `Address` an active tunnel already uses asks first. The window offers to disconnect the other tunnel, a tray connect hands the request to that dialog, and `wireguide ctl connect` prints a warning. The editor notes a shared `Address` when you save a change to it.
 - **Split-DNS leak test rows (#80, #87)** - split-DNS tunnels get a per-domain check: registered with the tunnel's resolver, answered by another resolver, handled by mDNS, or not registered. "Try a name" shows which resolver a name is routed to and what it answered.
@@ -18,12 +20,17 @@ All notable changes to WireGuide will be documented in this file.
 
 ### Fixed
 - **Wi-Fi name after a helper restart (#88)** - the GUI re-sends the current Wi-Fi name when the helper comes back, retries failed sends, and never lets an older read overwrite a newer one.
+- **CLI Wi-Fi status (#97)** - `ctl automation` reports `wifi=false` while offline and `wifi=unknown` when the primary interface cannot be identified, instead of displaying the automation engine's conservative placeholder as a detected Wi-Fi connection.
 - **Missing translations (#90)** - fall back to English instead of showing the raw key.
 - **Log noise** - the GUI log no longer records `ipc client: Close() called` every 5 seconds (#95), and the helper now logs `automation: rule disconnect` when a rule turns a tunnel off (#98).
 
 ### Verification
 - So far: CI on Windows, macOS and Linux amd64/arm64 for every merged change. On macOS 26.3.1, the real app was tested with unroutable test tunnels: shared-Address warning (CLI, editor, tray hand-off), split-DNS resolver registration and leak-test rows, "Try a name", wireguard-go warning suppression, and helper restart recovery.
-- Pending before release: the Wi-Fi name and Location Services path on a Mac with active Wi-Fi (#97).
+- On macOS 26.4.1 with active Wi-Fi (#97): verified SSID forwarding, denied-to-authorized Location Services changes without restarting the GUI, paused permission polling while hidden, helper restart recovery, Wi-Fi power-off/on and a same-router SSID round trip. Short memory observations showed no sustained growth. Ten subsequent app launches rendered successfully. No automation rules were configured, so rule-driven tunnel actions were not exercised in this follow-up. See `docs/macos-wifi-validation.md`.
+
+### Upgrade notes
+- macOS helper upgrades may request administrator authorization once. Helper logs now require `sudo` to read.
+- macOS applications remain ad-hoc signed. Windows Authenticode signing depends on SignPath availability. Every release publishes SHA256SUMS and an Ed25519 signature for verified in-app updates.
 
 ## [0.7.0] - 2026-11-13
 

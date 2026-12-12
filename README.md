@@ -434,3 +434,20 @@ If WireGuide is useful to you, consider sponsoring to support development.
 ## License
 
 [MIT](LICENSE)
+
+---
+
+## Contributors
+
+Thank you to the people who have contributed code and improvements across releases.
+Some contributions were adapted and integrated into larger changes rather than merged as standalone PRs.
+
+| Contributor | Contributions |
+|-------------|---------------|
+| [@ajshovon](https://github.com/ajshovon) | Linux RPM packaging for amd64/arm64, package CI and documentation, and selecting the host's package format for updates ([#47](https://github.com/korjwl1/wireguide/pull/47)). |
+| [@axelrindle](https://github.com/axelrindle) | Machine-readable `--json` output for `wireguide ctl status` and `list` ([#33](https://github.com/korjwl1/wireguide/pull/33)). |
+| [@bitworks-io](https://github.com/bitworks-io) | DNS protection and split DNS, negated automation conditions and helper socket activation ([integration #54](https://github.com/korjwl1/wireguide/pull/54)); connection history, sleep-aware health checks, DNS editor help and mode display, automation status, notifications and helper logging ([v0.7.0 integration](https://github.com/korjwl1/wireguide/commit/b49faaa)); shared-Address warnings, per-domain DNS diagnostics, precise macOS Location Services reporting and warning rate limiting ([#79](https://github.com/korjwl1/wireguide/pull/79), [#80](https://github.com/korjwl1/wireguide/pull/80), [#81](https://github.com/korjwl1/wireguide/pull/81), [#82](https://github.com/korjwl1/wireguide/pull/82)). |
+| [@PedroFlores199](https://github.com/PedroFlores199) | Spanish UI translation ([#77](https://github.com/korjwl1/wireguide/pull/77)). |
+| [@yunsmall](https://github.com/yunsmall) | Simplified Chinese UI and Windows native translations ([#58](https://github.com/korjwl1/wireguide/pull/58)); the optional Windows WireGuardNT backend and engine settings ([#59](https://github.com/korjwl1/wireguide/pull/59)); the optional Linux kernel WireGuard backend ([#62](https://github.com/korjwl1/wireguide/pull/62), [v0.7.0 integration](https://github.com/korjwl1/wireguide/commit/b49faaa)). |
+
+Thanks also to everyone who reports bugs, tests releases, reviews changes and shares suggestions in the [issue tracker](https://github.com/korjwl1/wireguide/issues).

@@ -60,7 +60,17 @@ func automationPreview() int {
 	if !resp.Settled {
 		settle = fmt.Sprintf("settling, %ds left (negated rules hold)", resp.SettleRemainingSec)
 	}
-	fmt.Printf("                 primary=%s wifi=%v online=%v  %s\n", iface, resp.PrimaryIsWiFi, resp.Online, settle)
+	// The helper treats an unknown primary as Wi-Fi so negated SSID rules
+	// hold. That conservative placeholder is not a detected Wi-Fi link.
+	wifiState := "false"
+	if resp.Online {
+		if resp.PrimaryIface == "" {
+			wifiState = "unknown"
+		} else {
+			wifiState = strconv.FormatBool(resp.PrimaryIsWiFi)
+		}
+	}
+	fmt.Printf("                 primary=%s wifi=%s online=%v  %s\n", iface, wifiState, resp.Online, settle)
 	if len(resp.Tunnels) == 0 {
 		fmt.Println("no tunnels have automation rules")
 		return 0
