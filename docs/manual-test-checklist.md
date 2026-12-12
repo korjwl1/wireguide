@@ -139,14 +139,16 @@ exist. Windows and Linux share the same Go and frontend code.
 
 ## Wi-Fi name and Location Services (macOS, issues #81, #88)
 
-Not yet run on a Mac with active Wi-Fi; tracked in issue #97.
+The issue #97 active-Wi-Fi validation was completed on 2026-12-12; see
+[the validation record](macos-wifi-validation.md). The broader permission
+states and rule-action checks below retain their actual verification status.
 
 - [ ] For each state (not determined, denied, Location Services off,
       restricted): the banner shows the matching text, and "Open Settings"
       is absent for restricted. Granting permission hides the banner and
       the SSID reaches the helper without a restart.
-- [ ] Hiding the window pauses the banner's polling; showing it re-checks.
-- [ ] After a helper restart, `ctl automation` shows the SSID again without
+- [x] Hiding the window pauses the banner's polling; showing it re-checks.
+- [x] After a helper restart, `ctl automation` shows the SSID again without
       changing networks.
 - [ ] While permission is missing, `ctl automation` shows the SSID as
       unknown and `is not` SSID rules hold.

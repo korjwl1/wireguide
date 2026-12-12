@@ -438,3 +438,20 @@ WireGuide가 유용했다면 후원으로 개발을 응원해 주세요.
 ## 라이선스
 
 [MIT](LICENSE)
+
+---
+
+## 기여자
+
+여러 릴리스에 걸쳐 코드와 개선 사항을 기여해 주신 분들입니다.
+일부 기여는 개별 PR을 그대로 병합하는 대신, 프로젝트에 맞게 조정해 더 큰 변경에 함께 반영했습니다.
+
+| 기여자 | 기여 내용 |
+|--------|-----------|
+| [@ajshovon](https://github.com/ajshovon) | Linux amd64/arm64 RPM 패키징, 패키지 CI·문서, 업데이트 시 운영체제에 맞는 패키지 형식 선택 ([#47](https://github.com/korjwl1/wireguide/pull/47)). |
+| [@axelrindle](https://github.com/axelrindle) | `wireguide ctl status`와 `list`에 프로그램에서 읽기 쉬운 `--json` 출력 추가 ([#33](https://github.com/korjwl1/wireguide/pull/33)). |
+| [@bitworks-io](https://github.com/bitworks-io) | DNS 보호·Split DNS, 부정 조건 자동화와 helper 소켓 활성화 ([통합 PR #54](https://github.com/korjwl1/wireguide/pull/54)); 연결 기록, 잠자기를 고려한 상태 검사, DNS 에디터 도움말·모드 표시, 자동화 상태, 알림과 helper 로그 개선 ([v0.7.0 통합](https://github.com/korjwl1/wireguide/commit/b49faaa)); 중복 Address 경고, 도메인별 DNS 진단, macOS 위치 서비스 상태 안내와 반복 경고 제한 ([#79](https://github.com/korjwl1/wireguide/pull/79), [#80](https://github.com/korjwl1/wireguide/pull/80), [#81](https://github.com/korjwl1/wireguide/pull/81), [#82](https://github.com/korjwl1/wireguide/pull/82)). |
+| [@PedroFlores199](https://github.com/PedroFlores199) | 스페인어 UI 번역 ([#77](https://github.com/korjwl1/wireguide/pull/77)). |
+| [@yunsmall](https://github.com/yunsmall) | 중국어 간체 UI·Windows 네이티브 메시지 번역 ([#58](https://github.com/korjwl1/wireguide/pull/58)); Windows WireGuardNT 백엔드와 엔진 선택 설정 ([#59](https://github.com/korjwl1/wireguide/pull/59)); Linux 커널 WireGuard 백엔드 ([#62](https://github.com/korjwl1/wireguide/pull/62), [v0.7.0 통합](https://github.com/korjwl1/wireguide/commit/b49faaa)). |
+
+[이슈](https://github.com/korjwl1/wireguide/issues)를 통해 버그를 제보하고, 릴리스를 테스트하고, 변경을 검토하고, 의견을 나눠 주시는 모든 분께도 감사드립니다.
