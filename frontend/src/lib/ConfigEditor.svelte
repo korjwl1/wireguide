@@ -23,6 +23,9 @@
   export let name = '';
   export let isNew = false;
   export let nameEditable = true;
+  // Optional one-line note above the editor (e.g. the tunnel is managed by
+  // the watch folder).
+  export let notice = '';
   // Saved tunnel name being edited ('' for a new tunnel); passed to the linter
   // so checks against other saved tunnels can exclude the one being edited.
   export let lintName = '';
@@ -215,6 +218,10 @@ PersistentKeepalive = 25
     </div>
   </div>
 
+  {#if notice}
+    <p class="editor-notice" role="note">{notice}</p>
+  {/if}
+
   <div class="editor-container" bind:this={editorContainer}></div>
 
   {#if errors.length > 0}
@@ -288,6 +295,14 @@ PersistentKeepalive = 25
   }
   .editor-container :global(.cm-editor) {
     height: 100%;
+  }
+  .editor-notice {
+    margin: 0;
+    padding: 8px 16px;
+    border-bottom: 0.5px solid var(--border);
+    font: 400 12px/16px var(--font-sans);
+    color: var(--text-secondary);
+    flex-shrink: 0;
   }
   .editor-errors {
     padding: 10px 16px;

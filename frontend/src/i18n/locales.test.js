@@ -52,3 +52,19 @@ test('notification strings exist in every language', () => {
     assert.notEqual(load(lang).settings.notify_auto_changes, load('en').settings.notify_auto_changes);
   }
 });
+
+// Every state the Go watcher reports (WatchState* in internal/app) needs a
+// status line, and the managed-tunnel note must exist, in every language.
+test('watch folder strings exist and are localized in every language', () => {
+  const states = ['invalid', 'pending', 'removed', 'error', 'name_used', 'conflict'];
+  const en = load('en');
+  for (const lang of langs) {
+    const messages = load(lang);
+    for (const state of states) assert.ok(messages.settings[`watch_file_${state}`], `${lang}: watch_file_${state}`);
+    assert.ok(messages.tunnel.folder_managed, `${lang}: tunnel.folder_managed`);
+    if (lang !== 'en') {
+      assert.notEqual(messages.settings.watch_file_name_used, en.settings.watch_file_name_used, lang);
+      assert.notEqual(messages.tunnel.folder_managed, en.tunnel.folder_managed, lang);
+    }
+  }
+});
