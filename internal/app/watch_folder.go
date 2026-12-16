@@ -39,6 +39,7 @@ const (
 	WatchStateRemoved   = "removed"   // tunnel deleted in the app; imported again when the file changes
 	WatchStateReadError = "error"     // could not be read or saved; retried on the next event or rescan
 	WatchStateNameInUse = "name_used" // a different tunnel with this name exists; skipped
+	WatchStateConflict  = "conflict"  // a sync client's conflict copy; skipped
 	watchStateApplied   = "applied"   // internal: nothing to report
 	watchStateRetry     = "retry"     // internal: ownership changed meanwhile, look again
 )
@@ -438,6 +439,12 @@ func (w *FolderWatcher) evicted(name string) bool {
 func (w *FolderWatcher) applyFile(path string) (WatchFileStatus, string) {
 	ext := filepath.Ext(path)
 	base := strings.TrimSuffix(filepath.Base(path), ext)
+	if isSyncConflictCopy(base, func(original string) bool {
+		_, err := os.Lstat(filepath.Join(w.folder, original+ext))
+		return err == nil
+	}) {
+		return WatchFileStatus{State: WatchStateConflict}, ""
+	}
 	data, err := readWatchFile(path)
 	if err != nil {
 		return WatchFileStatus{State: WatchStateReadError, Error: err.Error()}, ""
