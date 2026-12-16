@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/korjwl1/wireguide/internal/automation"
@@ -103,5 +104,31 @@ func TestSettingsPatchNotifyAutoChanges(t *testing.T) {
 	}
 	if current, _ = store.Load(); current.NotifyAutoChanges {
 		t.Fatal("patch did not turn notifications back off")
+	}
+}
+
+func TestSettingsPatchValidatesWatchFolder(t *testing.T) {
+	store := storage.NewSettingsStore(t.TempDir())
+	tunnels := storage.NewTunnelStore(t.TempDir())
+	s := &TunnelService{settingsStore: store, tunnelStore: tunnels}
+	for _, bad := range []string{tunnels.Dir(), "relative", filepath.Join(t.TempDir(), "missing")} {
+		if err := s.UpdateSettings(SettingsPatch{WatchFolder: &bad}); err == nil {
+			t.Errorf("watch folder %q accepted", bad)
+		}
+	}
+	folder := t.TempDir()
+	unclean := folder + string(filepath.Separator) + "."
+	if err := s.UpdateSettings(SettingsPatch{WatchFolder: &unclean}); err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := store.Load(); err != nil || settings.WatchFolder != folder {
+		t.Fatalf("stored watch folder = %q, %v", settings.WatchFolder, err)
+	}
+	off := ""
+	if err := s.UpdateSettings(SettingsPatch{WatchFolder: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := store.Load(); err != nil || settings.WatchFolder != "" {
+		t.Fatalf("disabled watch folder = %q, %v", settings.WatchFolder, err)
 	}
 }

@@ -47,6 +47,9 @@ type TunnelService struct {
 	// updateRunning guards RunUpdate against a second concurrent run.
 	updateRunning atomic.Bool
 
+	// folderWatcher imports configs from the watch folder; nil outside the GUI.
+	folderWatcher *FolderWatcher
+
 	// activeSessions maps tunnel name → open history session ID. Used by
 	// ReconcileHistoryFromStatus to identify which row to close when a
 	// tunnel disappears from the active set; sync.Map keeps the per-event
@@ -326,6 +329,9 @@ type TunnelInfo struct {
 	// domains only) or "none". Intent, not read back from the OS.
 	DNSMode    string   `json:"dns_mode,omitempty"`
 	DNSDomains []string `json:"dns_domains,omitempty"`
+	// FolderManaged marks a tunnel imported from (or adopted by) the
+	// current watch folder: a change to its file overwrites in-app edits.
+	FolderManaged bool `json:"folder_managed,omitempty"`
 	// Warnings carries non-blocking lint findings from ImportConfig
 	// (currently the cross-tunnel shared-Address note, severity info) so the
 	// UI can surface them after a successful import.
