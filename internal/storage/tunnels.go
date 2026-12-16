@@ -206,7 +206,11 @@ func (s *TunnelStore) Rename(oldName, newName string) error {
 func (s *TunnelStore) List() ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.listLocked()
+}
 
+// listLocked is List's body. Caller holds s.mu (R or W).
+func (s *TunnelStore) listLocked() ([]string, error) {
 	root, release, err := s.borrowRoot()
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -328,19 +332,21 @@ func (s *TunnelStore) caseVariantLocked(name string) (string, bool) {
 // ImportFromContent creates a new config. Concurrent GUI/CLI imports serialize
 // their existence check and publication; importing cannot replace existing keys.
 func (s *TunnelStore) ImportFromContent(name, content string) (*config.WireGuardConfig, error) {
+	return s.importContent(name, content, nil)
+}
+
+// importContent is ImportFromContent with optional initial metadata. A
+// non-nil meta is published together with the config: if it cannot be
+// written the config is removed again, so the tunnel never exists without it.
+func (s *TunnelStore) importContent(name, content string, meta *TunnelMeta) (*config.WireGuardConfig, error) {
 	if err := ValidateTunnelName(name); err != nil {
 		return nil, err
 	}
-	cfg, err := config.Parse(content)
+	cfg, err := ParseValidConfig(content)
 	if err != nil {
 		return nil, err
 	}
 	cfg.Name = name
-
-	result := config.Validate(cfg)
-	if !result.IsValid() {
-		return nil, fmt.Errorf("validation failed: %s", strings.Join(result.ErrorMessages(), "; "))
-	}
 
 	unlock, err := s.lockWrite()
 	if err != nil {
@@ -353,8 +359,36 @@ func (s *TunnelStore) ImportFromContent(name, content string) (*config.WireGuard
 	if err := s.saveLocked(cfg); err != nil {
 		return nil, err
 	}
+	if meta != nil {
+		if meta.CreatedUnix == 0 {
+			meta.CreatedUnix = time.Now().Unix()
+		}
+		if err := s.saveMetaLocked(name, meta); err != nil {
+			s.forgetAddresses(name)
+			_ = s.root.Remove(name + ".conf")
+			_ = s.root.Remove(name + ".meta.json")
+			return nil, fmt.Errorf("recording tunnel metadata: %w", err)
+		}
+	}
 	return cfg, nil
 }
+
+// ParseValidConfig parses content and applies the validation every save
+// path requires.
+func ParseValidConfig(content string) (*config.WireGuardConfig, error) {
+	cfg, err := config.Parse(content)
+	if err != nil {
+		return nil, err
+	}
+	result := config.Validate(cfg)
+	if !result.IsValid() {
+		return nil, fmt.Errorf("validation failed: %s", strings.Join(result.ErrorMessages(), "; "))
+	}
+	return cfg, nil
+}
+
+// Dir returns the directory holding the tunnel configs.
+func (s *TunnelStore) Dir() string { return s.dir }
 
 func (s *TunnelStore) path(name string) string {
 	return filepath.Join(s.dir, name+".conf")

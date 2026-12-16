@@ -46,3 +46,36 @@ func ValidateTunnelName(name string) error {
 	}
 	return nil
 }
+
+// SanitizeTunnelName turns a file's base name into a name ValidateTunnelName
+// accepts, matching the frontend's sanitizeImportName: runs of other
+// characters (and of '-') become one '-', leading/trailing '-' and spaces are
+// trimmed, the result is cut to 64 bytes and a reserved device name gets a
+// prefix.
+func SanitizeTunnelName(raw string) string {
+	var b strings.Builder
+	lastDash := false
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == ' ' {
+			b.WriteRune(r)
+			lastDash = false
+			continue
+		}
+		if !lastDash {
+			b.WriteByte('-')
+			lastDash = true
+		}
+	}
+	name := strings.Trim(b.String(), "- ")
+	if len(name) > 64 {
+		name = strings.TrimRight(name[:64], "- ")
+	}
+	if name == "" {
+		name = "tunnel"
+	}
+	if reservedDeviceNames[strings.ToUpper(name)] {
+		name = "tunnel-" + name
+	}
+	return name
+}
