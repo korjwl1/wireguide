@@ -7,6 +7,9 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as app$0 from "../../../../korjwl1/wireguide/internal/app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as domain$0 from "../../../../korjwl1/wireguide/internal/domain/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -35,6 +38,7 @@ declare module "@wailsio/runtime" {
             "tunnels_changed": {};
             "update-available": update$0.UpdateInfo;
             "update_progress": { [_ in string]?: any };
+            "watch_folder_status": app$0.WatchFolderStatus;
             "window_visibility": gui$0.WindowVisibilityEvent;
         }
     }
