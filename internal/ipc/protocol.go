@@ -34,9 +34,11 @@ import (
 // RX/TX totals apart across reconnects.
 // Minor 8 adds ErrCodeNotConnected for a disconnect of a tunnel that is not
 // connected; clients still accept the older helpers' generic error.
+// Minor 9 adds event.network_changed. An older helper never sends it; the
+// GUI then only misses this one rescan trigger.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 8
+	ProtocolMinor = 9
 )
 
 // ProtocolVersion is the canonical "major.minor" string used in
@@ -202,6 +204,12 @@ const (
 	// value so a running GUI can update its toggle without racing a
 	// re-read of config.json.
 	EventSettingsChanged = "event.settings_changed"
+	// EventNetworkChanged is broadcast (no payload) when the underlay
+	// network changes: the primary interface switches (Wi-Fi, Ethernet,
+	// handover). The VPN's own interfaces never trigger it. The GUI uses
+	// it to rescan the watch folder, since a network share may have
+	// changed while unreachable.
+	EventNetworkChanged = "event.network_changed"
 )
 
 // CodedError is an error that carries a specific JSON-RPC error code.

@@ -70,7 +70,8 @@ type WatchFolderStatus struct {
 // debounce, rescans and import decisions are shared. Parse and Validate
 // still reject a file caught half-written. There is no periodic poll. A
 // full rescan runs when the watcher starts, when the setting changes,
-// on system wake, and after a watcher error or lost events.
+// on system wake, on a network change, and after a watcher error or lost
+// events.
 //
 // Remote edits on network mounts (SMB, NFS) usually produce no local file
 // events; they are picked up at the next rescan. A local sync client

@@ -382,6 +382,7 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	// persisted desired state says tunnels are wanted (helper crash-restart
 	// whose restore failed; issue #44).
 	h.monitor.SetDesiredActiveFn(h.desiredActiveFn)
+	h.monitor.SetNetworkChangeFn(func() { h.server.Broadcast(ipc.EventNetworkChanged, ipc.Empty{}) })
 	h.restoreUserSettings()
 	h.monitor.Start()
 

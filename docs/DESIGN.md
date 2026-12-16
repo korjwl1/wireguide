@@ -741,12 +741,12 @@ exits after its idle grace period.
 JSON-RPC 2.0 over a Unix domain socket (macOS/Linux; permissions `0600`, peer UID verified via `SO_PEERCRED`/`LOCAL_PEERCRED`) or a named pipe (Windows; the pipe's ACL is scoped to the launching user's SID and each connection's peer SID is verified — issue #20).
 
 **Versioning** (`internal/ipc/protocol.go`): `PingResponse.Version` is
-`"major.minor"`, currently `1.8`. A different major aborts the handshake;
+`"major.minor"`, currently `1.9`. A different major aborts the handshake;
 minors are additive. Minor history: 1 `Request.Transient`, RequestQuit/quit;
 2 `GUIAttached`; 3 `WantedTunnels`; 4 `Tunnel.Delete`; 5 tunnel backend
 selection; 6 `AutomationTunnelDecision.Blocked`; 7
 `ConnectionStatus.CounterEpoch`; 8 `ErrCodeNotConnected` (-32001) for
-disconnecting a tunnel that is not connected.
+disconnecting a tunnel that is not connected; 9 `event.network_changed`.
 
 `PingResponse` carries `version`, `app_version`, `pid`, `gui_attached` and
 `wanted_tunnels` (pending restore/backoff, visible to the CLI even with no
@@ -793,6 +793,7 @@ of such a connection at Debug.
 | `event.recovery_warning` | Helper->GUI | OS cleanup was retained for retry; new connections stay allowed (`RecoveryWarningPayload{TunnelName, Detail}`) |
 | `event.critical_error` | Helper->GUI | A background goroutine exceeded the `goSafe` restart budget; tunnel state may not match reality. The GUI surfaces this via a banner/toast. |
 | `event.settings_changed` | Helper->GUI | Broadcast whenever a setting changes over IPC (`SettingsChangedPayload`), keeping other clients — e.g. the GUI after a `wireguide ctl set` — in sync |
+| `event.network_changed` | Helper->GUI | The primary (non-VPN) interface changed; the GUI rescans the watch folder (empty payload). Older helpers never send it |
 | `event.quit` | Helper->GUI | Helper asks the GUI to quit (relays `Helper.RequestQuit` from `wireguide ctl stop`) |
 
 ### Key Request/Response Types

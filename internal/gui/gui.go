@@ -339,8 +339,8 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	// Watch folder (issue #60): imports run in the GUI because the folder
 	// and the tunnel configs belong to the user. Folder changes arrive as
 	// file events; a full rescan runs on start, on settings changes (the
-	// Settings patch and config.json edits) and on system wake, so changes
-	// a network mount never reported are picked up.
+	// Settings patch and config.json edits), on system wake and on network
+	// changes, so changes a network mount never reported are picked up.
 	// The config watcher reports the resulting tunnel changes to the frontend.
 	folderWatcher := wgapp.NewFolderWatcher(tunnelService, storage.NewWatchFolderState(paths.ConfigDir))
 	tunnelService.SetFolderWatcher(folderWatcher)
@@ -358,6 +358,7 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 		folderWatcher.ObserveActive(status.ActiveTunnels)
 	}, trayMgr.quitApp)
 	bridge.notify = notify
+	bridge.onNetworkChange = folderWatcher.Rescan
 	bridge.start()
 
 	// Push the persisted log level to the helper now that the event
