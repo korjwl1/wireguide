@@ -545,6 +545,13 @@ The check is skipped for 90 s after a wake and while the network detector
 reports no primary interface. Age is measured from the later of the last
 handshake and the last wake, so time asleep never counts as a dead peer.
 
+A connected tunnel that has not completed any handshake is measured from its
+connect time instead, and only once it has sent traffic (`TxBytes > 0`;
+unanswered handshake initiations count), so an idle tunnel is left alone.
+Because each such reconnect "succeeds" without proving the peer is reachable,
+the threshold doubles per attempt from 3 to at most 48 minutes. A completed
+handshake or a disconnect resets it.
+
 Recommended only with `PersistentKeepalive` — without it, idle tunnels exceed the threshold naturally.
 
 ### Ping Health (per tunnel, optional)
