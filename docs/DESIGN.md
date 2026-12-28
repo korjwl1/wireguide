@@ -547,6 +547,13 @@ handshake and the last wake, so time asleep never counts as a dead peer.
 
 Recommended only with `PersistentKeepalive` — without it, idle tunnels exceed the threshold naturally.
 
+Each tunnel can override the global setting: `health_check` in
+`<name>.meta.json` is `on` or `off`, and absent means follow the setting. The
+helper reads it through a filter on the monitor on every pass, so a change
+applies without reconnecting and needs no IPC. Because an override can turn the
+check on for one tunnel, the pass also runs while the global setting is off.
+The wake and offline pauses apply to overridden tunnels too.
+
 ### Ping Health (per tunnel, optional)
 
 Independent of the global handshake check, each tunnel's metadata can
