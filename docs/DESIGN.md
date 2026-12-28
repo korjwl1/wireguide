@@ -245,6 +245,13 @@ DNS changes, and finally with the captured original DNS snapshot.
 
 The manager lock (`mu`) is held only for state reads/writes, never during the slow phase operations (ifconfig, route, networksetup). This keeps `Status()` / `IsConnected()` / `ActiveTunnel()` non-blocking even while a long `Connect` or `Disconnect` is in flight.
 
+A disconnected tunnel's detail page has a collapsed "What will change when you
+connect" panel. It is informational only and adds no step to connecting.
+`frontend/src/lib/connect-preview.js` describes the DNS and route effect from
+the stored config; the two facts the config cannot give come from the GUI
+process: `GetLANOverlaps` (AllowedIPs against the current physical addresses)
+and `SplitDNSSupported`.
+
 ### Disconnect
 
 On disconnect, each tunnel cleans up via its own `NetworkManager`. If other tunnels remain active, their DNS union is re-applied. Crash-recovery state is cleared per-tunnel.

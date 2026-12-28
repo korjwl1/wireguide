@@ -390,6 +390,19 @@
       "net_unknown_restricted": "Location Services restricted on this Mac — Wi-Fi names unknown, 'is not' SSID rules on hold"
     }
   },
+  "preview": {
+    "title": "What will change when you connect",
+    "dns_global_mac": "Replaces DNS on all network services with {servers}.",
+    "dns_global": "Uses {servers} as DNS while connected.",
+    "dns_split": "Adds resolver {servers} for {domains} only; system DNS unchanged.",
+    "dns_split_unsupported": "Connecting will FAIL: split DNS ({domains}) is not supported here.",
+    "dns_search": "Adds search domains: {domains}.",
+    "dns_none": "Does not change DNS.",
+    "routes_full": "Routes all traffic through the tunnel.",
+    "routes_split": "Routes only: {ranges}.",
+    "routes_none": "Table=off: installs no routes. Add them yourself.",
+    "routes_overlap": "{range} overlaps your current network ({network}) and will be routed into the tunnel; automation will not auto-connect this tunnel."
+  },
   "ping_health": {
     "title": "Reconnect when unresponsive",
     "enable": "Check this tunnel’s response",

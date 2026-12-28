@@ -390,6 +390,19 @@
       "net_unknown_restricted": "この Mac では位置情報サービスが制限されています — Wi-Fi 名が不明のため「でない」SSID ルールは保留中です"
     }
   },
+  "preview": {
+    "title": "接続すると変わること",
+    "dns_global_mac": "すべてのネットワークサービスの DNS を {servers} に置き換えます。",
+    "dns_global": "接続中は {servers} を DNS として使用します。",
+    "dns_split": "{domains} のみにリゾルバー {servers} を追加します。システム DNS は変わりません。",
+    "dns_split_unsupported": "接続に失敗します: この環境ではドメイン別 DNS（{domains}）はサポートされていません。",
+    "dns_search": "検索ドメインを追加します: {domains}。",
+    "dns_none": "DNS は変更しません。",
+    "routes_full": "すべての通信をトンネル経由にします。",
+    "routes_split": "次の範囲のみをルーティングします: {ranges}。",
+    "routes_none": "Table=off: ルートを追加しません。手動で追加してください。",
+    "routes_overlap": "{range} は現在のネットワーク（{network}）と重なり、トンネルにルーティングされます。自動化はこのトンネルを自動接続しません。"
+  },
   "ping_health": {
     "title": "応答がない場合に自動再接続",
     "enable": "このトンネルの応答を確認",

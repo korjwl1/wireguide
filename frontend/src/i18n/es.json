@@ -390,6 +390,19 @@
       "net_unknown_restricted": "Localización restringida en este Mac — nombres de Wi-Fi desconocidos; las reglas de SSID “no es” quedan en espera"
     }
   },
+  "preview": {
+    "title": "Qué cambiará al conectar",
+    "dns_global_mac": "Sustituye el DNS de todos los servicios de red por {servers}.",
+    "dns_global": "Usa {servers} como DNS mientras esté conectado.",
+    "dns_split": "Añade el resolutor {servers} solo para {domains}; el DNS del sistema no cambia.",
+    "dns_split_unsupported": "La conexión FALLARÁ: el DNS dividido ({domains}) no es compatible aquí.",
+    "dns_search": "Añade dominios de búsqueda: {domains}.",
+    "dns_none": "No cambia el DNS.",
+    "routes_full": "Enruta todo el tráfico por el túnel.",
+    "routes_split": "Enruta solo: {ranges}.",
+    "routes_none": "Table=off: no instala rutas. Añádelas tú mismo.",
+    "routes_overlap": "{range} se solapa con tu red actual ({network}) y se enrutará por el túnel; la automatización no conectará este túnel automáticamente."
+  },
   "ping_health": {
     "title": "Reconectar si no responde",
     "enable": "Comprobar la respuesta de este túnel",

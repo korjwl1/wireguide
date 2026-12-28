@@ -12,8 +12,11 @@
   import { parseDnsEntries, dnsChip } from './dns-mode.js';
   import { automationVerdicts } from '../stores/automation.js';
   import { verdictText, verdictTone } from './automationLine.js';
+  import { connectPreview } from './connect-preview.js';
 
   export let TunnelService;
+  // Bumped by the parent after the editor saves a config.
+  export let configRevision = 0;
   const dispatch = createEventDispatcher();
 
   // Automation rule editor (issue #12) — replaces the old per-tunnel
@@ -52,6 +55,7 @@
       latencyTargetSaveTimer = null;
     }
     lastLoadedName = $selectedTunnel.name;
+    lanOverlaps = [];
     notesValue = $selectedTunnel.notes || '';
     notesSaved = notesValue;
     notesError = '';
@@ -225,6 +229,7 @@
       if (generation !== detailGeneration || $selectedTunnel?.name !== name) return;
       detail = value;
       error = '';
+      refreshPreviewInputs(name);
     } catch (e) {
       if (generation !== detailGeneration || $selectedTunnel?.name !== name) return;
       detail = null;
@@ -234,6 +239,43 @@
       error = errText(e);
     }
   }
+
+  // A save keeps the tunnel's name, so the selection does not reload it.
+  function reloadAfterSave(revision) {
+    if (revision && lastLoadedName) loadDetail(lastLoadedName);
+  }
+  $: reloadAfterSave(configRevision);
+
+  // Inputs of the pre-connect preview that live outside the config: the
+  // ranges overlapping the current LAN and whether this platform can apply
+  // split DNS. Best-effort: a failure just leaves the config-only preview.
+  let lanOverlaps = [];
+  let splitSupported = true;
+  let previewOpen = false;
+  let previewGeneration = 0;
+  async function refreshPreviewInputs(name) {
+    const generation = ++previewGeneration;
+    try {
+      const [o, s] = await Promise.all([
+        TunnelService.GetLANOverlaps(name),
+        TunnelService.SplitDNSSupported(),
+      ]);
+      if (generation !== previewGeneration || $selectedTunnel?.name !== name) return;
+      lanOverlaps = o || [];
+      splitSupported = s !== false;
+    } catch (_) {
+      if (generation === previewGeneration && $selectedTunnel?.name === name) lanOverlaps = [];
+    }
+  }
+  function togglePreview() {
+    previewOpen = !previewOpen;
+    // The config or the LAN may have changed since the tunnel was selected.
+    if (previewOpen && $selectedTunnel) loadDetail($selectedTunnel.name);
+  }
+  $: previewLines = connectPreview(detail, lanOverlaps, {
+    splitSupported,
+    platform: typeof navigator !== 'undefined' ? navigator.platform : '',
+  });
 
   function connect() {
     dispatch('connect', {
@@ -472,6 +514,22 @@
         </button>
       {/if}
     </div>
+
+    {#if !isConnected && !isConnecting && previewLines.length > 0}
+      <div class="connect-preview">
+        <button class="preview-toggle" on:click={togglePreview} aria-expanded={previewOpen}>
+          <Icon name={previewOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+          <span>{$t('preview.title')}</span>
+        </button>
+        {#if previewOpen}
+          <ul class="preview-list">
+            {#each previewLines as line}
+              <li class="preview-{line.tone}">{$t(line.key, line.params)}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
 
     <!-- STATS HERO: big numbers, colored icons, 3-up grid -->
     {#if isConnected && status.state === 'connected'}
@@ -919,6 +977,30 @@
   .primary-action {
     margin-bottom: 18px;
   }
+  .connect-preview { margin: -8px 0 18px; }
+  .preview-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: 500 12px/16px var(--font-sans);
+    cursor: pointer;
+  }
+  .preview-list {
+    margin: 6px 0 0;
+    padding: 8px 12px 8px 28px;
+    border: 0.5px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-card);
+    font: 400 12px/18px var(--font-sans);
+    color: var(--text-secondary);
+  }
+  .preview-list li + li { margin-top: 4px; }
+  .preview-warn { color: var(--orange, #FF9500); }
+  .preview-error { color: var(--red, #FF3B30); font-weight: 600; }
   .btn-primary-large {
     width: 100%;
     height: 48px;
