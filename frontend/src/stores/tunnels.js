@@ -6,6 +6,10 @@ export const tunnels = writable([]);
 export const selectedTunnel = writable(null);
 export const connectionStatus = writable({ state: 'disconnected' });
 
+// The list omits AllowedIPs. Invalidate details on explicit refreshes,
+// including external edits, independently of the 1 Hz status stream.
+export const tunnelConfigRevision = writable(0);
+let listGeneration = 0;
 let statusUnsub = null;
 
 // Last-broadcast fingerprint for the notification gate below.
@@ -65,8 +69,10 @@ export function unsubscribe() {
 
 // Initial load — one-time fetch to populate before first event arrives
 export async function initialLoad(TunnelService) {
+  const generation = ++listGeneration;
   try {
     const list = (await TunnelService.ListTunnels()) || [];
+    if (generation !== listGeneration) return;
     tunnels.set(list);
   } catch (e) {
     console.error('initial load failed:', e);
@@ -75,13 +81,16 @@ export async function initialLoad(TunnelService) {
 
 // Manual refresh (after create/delete/import actions)
 export async function refreshTunnels(TunnelService) {
+  const generation = ++listGeneration;
+  tunnelConfigRevision.update((n) => n + 1);
   try {
     const list = (await TunnelService.ListTunnels()) || [];
+    if (generation !== listGeneration) return;
     tunnels.set(list);
     const sel = get(selectedTunnel);
     if (sel) {
       const updated = list.find((t) => t.name === sel.name);
-      if (updated) selectedTunnel.set(updated);
+      selectedTunnel.set(updated || null);
     }
   } catch (e) {
     console.error('refresh error:', e);

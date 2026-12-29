@@ -42,7 +42,6 @@
 
   // Modal state
   let showEditor = false;
-  let configRevision = 0;
   let showSettings = false;
   let showConflictWarning = false;
   let showZipResult = false;
@@ -585,7 +584,6 @@
         }
       }
       showEditor = false;
-      configRevision += 1;
       await refreshTunnels(TunnelService);
     } catch (err) {
       editorErrors = [errText(err)];
@@ -845,7 +843,7 @@
             }} title={$t('tunnel.resize_hint')}></div>
           <div class="tunnel-detail-pane">
             {#if $selectedTunnel}
-              <TunnelDetail {TunnelService} {configRevision}
+              <TunnelDetail {TunnelService}
                 on:warning={(event) => showToast(event.detail, 10000)} on:edit={handleEdit}
                 on:export={handleExport}
                 on:connect={handleConnect}

@@ -301,16 +301,14 @@ export function GetKnownSSIDs() {
 }
 
 /**
- * GetLANOverlaps returns the AllowedIPs ranges of a stored tunnel that
- * overlap the machine's current physical network. They are still routed into
- * the tunnel (and block rule-driven auto-connect); the pre-connect preview
- * warns about them. Empty when Table=off, which installs no routes at all.
- * Read-only.
- * @param {string} name
+ * GetLANOverlaps checks exactly the AllowedIPs shown in the preview. Taking
+ * just the ranges avoids opening a second, possibly newer profile and keeps
+ * the remaining configuration out of the request.
+ * @param {string[]} ranges
  * @returns {$CancellablePromise<$models.LANOverlap[]>}
  */
-export function GetLANOverlaps(name) {
-    return $Call.ByID(3276277334, name).then(/** @type {($result: any) => any} */(($result) => {
+export function GetLANOverlaps(ranges) {
+    return $Call.ByID(3276277334, ranges).then(/** @type {($result: any) => any} */(($result) => {
         return $$createType15($result);
     }));
 }

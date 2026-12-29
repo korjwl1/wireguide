@@ -247,10 +247,18 @@ The manager lock (`mu`) is held only for state reads/writes, never during the sl
 
 A disconnected tunnel's detail page has a collapsed "What will change when you
 connect" panel. It is informational only and adds no step to connecting.
-`frontend/src/lib/connect-preview.js` describes the DNS and route effect from
-the stored config; the two facts the config cannot give come from the GUI
-process: `GetLANOverlaps` (AllowedIPs against the current physical addresses)
-and `SplitDNSSupported`.
+An explicit list refresh, including a folder edit, invalidates the selected
+profile even when its name and summary are unchanged. Status ticks do not.
+The expanded panel checks the same AllowedIPs it displays via
+`GetLANOverlaps` and queries `SplitDNSSupported` for split DNS profiles.
+The checks can fail independently. Linux checks for the resolvectl binary
+and still needs a running systemd-resolved service.
+
+The preview distinguishes peer coverage in each address family. With a
+single-family default, Linux and Windows attempt routes for both families,
+while macOS installs the configured default for each family independently.
+A pair of /1 routes covers the corresponding family without enabling the
+platform's /0 handling. Table=off skips both routing and the LAN check.
 
 ### Disconnect
 

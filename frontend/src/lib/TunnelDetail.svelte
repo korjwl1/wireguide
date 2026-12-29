@@ -1,7 +1,7 @@
 <script>
  import { modal, backdrop } from './modal.js';
   import { tunnelState, tunnelStatus } from './tunnel-state.js';
-  import { tunnels, selectedTunnel, connectionStatus, refreshTunnels, refreshStatus } from '../stores/tunnels.js';
+  import { tunnels, selectedTunnel, connectionStatus, refreshTunnels, refreshStatus, tunnelConfigRevision } from '../stores/tunnels.js';
   import Icon from './Icon.svelte';
   import { t } from '../i18n/index.js';
   import { errText } from './errors.js';
@@ -12,11 +12,9 @@
   import { parseDnsEntries, dnsChip } from './dns-mode.js';
   import { automationVerdicts } from '../stores/automation.js';
   import { verdictText, verdictTone } from './automationLine.js';
-  import { connectPreview } from './connect-preview.js';
+  import { connectPreview, previewInputs } from './connect-preview.js';
 
   export let TunnelService;
-  // Bumped by the parent after the editor saves a config.
-  export let configRevision = 0;
   const dispatch = createEventDispatcher();
 
   // Automation rule editor (issue #12) — replaces the old per-tunnel
@@ -27,12 +25,8 @@
   let loading = false;
   let error = '';
 
-  // Track the last name we issued loadDetail for. The
-  // selectedTunnel store emits a fresh object reference on every
-  // status change (refreshTunnels and the per-tick is_connected
-  // diff both call .set/.update), which without this gate would
-  // trigger two RPCs every second. We only re-fetch when the
-  // *name* actually changes.
+  // Only a selection change should flush local edits. Refreshing routes
+  // for the same name must not overwrite unsaved notes or latency targets.
   let lastLoadedName = '';
   $: if ($selectedTunnel && $selectedTunnel.name !== lastLoadedName) {
     // Flush any pending edit for the previous tunnel BEFORE we reset the
@@ -55,14 +49,13 @@
       latencyTargetSaveTimer = null;
     }
     lastLoadedName = $selectedTunnel.name;
-    lanOverlaps = [];
+    error = '';
     notesValue = $selectedTunnel.notes || '';
     notesSaved = notesValue;
     notesError = '';
     latencyTargetValue = $selectedTunnel.latency_probe_target || '';
     latencyTargetSaved = latencyTargetValue;
     latencyTargetError = '';
-    loadDetail($selectedTunnel.name);
   }
 
   // Per-tunnel notes. Populated from TunnelInfo.notes in the store, edited
@@ -203,6 +196,7 @@
   $: autoLine = autoVerdict ? verdictText($t, autoVerdict) : '';
 
   onDestroy(() => {
+    detailGeneration++;
     if (notesSaveTimer) clearTimeout(notesSaveTimer);
     if (latencyTargetSaveTimer) clearTimeout(latencyTargetSaveTimer);
     // Best-effort flush on unmount (e.g. user deselected the tunnel
@@ -222,60 +216,46 @@
   $: noHandshake = isConnected && !status.last_handshake;
 
   let detailGeneration = 0;
-  async function loadDetail(name) {
+  let detailError = '';
+  let previewOpen = false;
+  let previewLines = [];
+
+  // Selection objects also change on status ticks. Depend only on their
+  // primitive name and the explicit config revision (including folder edits).
+  $: selectedName = $selectedTunnel?.name;
+  $: loadDetail(selectedName, $tunnelConfigRevision);
+  $: if (isConnected || isConnecting) previewOpen = false;
+
+  async function loadDetail(name, revision) {
     const generation = ++detailGeneration;
+    const current = () => generation === detailGeneration &&
+      revision === $tunnelConfigRevision && $selectedTunnel?.name === name;
+    detail = null;
+    detailError = '';
+    previewLines = [];
+    if (!name) return;
     try {
       const value = await TunnelService.GetTunnelDetail(name);
-      if (generation !== detailGeneration || $selectedTunnel?.name !== name) return;
+      if (!current()) return;
       detail = value;
-      error = '';
-      refreshPreviewInputs(name);
+      if (!previewOpen) return;
+      const { overlaps, splitSupported } = await previewInputs(TunnelService, value);
+      if (!current() || !previewOpen) return;
+      previewLines = connectPreview(value, overlaps, {
+        splitSupported,
+        platform: typeof navigator !== 'undefined' ? navigator.platform : '',
+      });
     } catch (e) {
-      if (generation !== detailGeneration || $selectedTunnel?.name !== name) return;
-      detail = null;
-      // Surface the failure rather than silently leaving the panel
-      // blank — most failures here are "tunnel was deleted" or
-      // "config is corrupt" which the user can act on.
-      error = errText(e);
+      if (current()) detailError = errText(e);
     }
   }
 
-  // A save keeps the tunnel's name, so the selection does not reload it.
-  function reloadAfterSave(revision) {
-    if (revision && lastLoadedName) loadDetail(lastLoadedName);
-  }
-  $: reloadAfterSave(configRevision);
-
-  // Inputs of the pre-connect preview that live outside the config: the
-  // ranges overlapping the current LAN and whether this platform can apply
-  // split DNS. Best-effort: a failure just leaves the config-only preview.
-  let lanOverlaps = [];
-  let splitSupported = true;
-  let previewOpen = false;
-  let previewGeneration = 0;
-  async function refreshPreviewInputs(name) {
-    const generation = ++previewGeneration;
-    try {
-      const [o, s] = await Promise.all([
-        TunnelService.GetLANOverlaps(name),
-        TunnelService.SplitDNSSupported(),
-      ]);
-      if (generation !== previewGeneration || $selectedTunnel?.name !== name) return;
-      lanOverlaps = o || [];
-      splitSupported = s !== false;
-    } catch (_) {
-      if (generation === previewGeneration && $selectedTunnel?.name === name) lanOverlaps = [];
-    }
-  }
   function togglePreview() {
     previewOpen = !previewOpen;
-    // The config or the LAN may have changed since the tunnel was selected.
-    if (previewOpen && $selectedTunnel) loadDetail($selectedTunnel.name);
+    previewLines = [];
+    // The LAN or profile may have changed since the last expansion.
+    if (previewOpen) loadDetail(selectedName, $tunnelConfigRevision);
   }
-  $: previewLines = connectPreview(detail, lanOverlaps, {
-    splitSupported,
-    platform: typeof navigator !== 'undefined' ? navigator.platform : '',
-  });
 
   function connect() {
     dispatch('connect', {
@@ -515,17 +495,23 @@
       {/if}
     </div>
 
-    {#if !isConnected && !isConnecting && previewLines.length > 0}
+    {#if !isConnected && !isConnecting}
       <div class="connect-preview">
         <button class="preview-toggle" on:click={togglePreview} aria-expanded={previewOpen}>
           <Icon name={previewOpen ? 'chevron-down' : 'chevron-right'} size={12} />
           <span>{$t('preview.title')}</span>
         </button>
         {#if previewOpen}
-          <ul class="preview-list">
-            {#each previewLines as line}
-              <li class="preview-{line.tone}">{$t(line.key, line.params)}</li>
-            {/each}
+          <ul class="preview-list" aria-live="polite">
+            {#if detailError}
+              <li class="preview-error">{detailError}</li>
+            {:else}
+              {#each previewLines as line}
+                <li class="preview-{line.tone}">{$t(line.key, line.params)}</li>
+              {:else}
+                <li>{$t('preview.loading')}</li>
+              {/each}
+            {/if}
           </ul>
         {/if}
       </div>
@@ -667,6 +653,9 @@
       {/if}
     </div>
 
+    {#if detailError && !previewOpen}
+      <div class="error-msg">{detailError}</div>
+    {/if}
     {#if error}
       <div class="error-msg">{error}</div>
     {/if}

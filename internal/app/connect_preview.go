@@ -16,31 +16,21 @@ type LANOverlap struct {
 	Network string `json:"network"`
 }
 
-// GetLANOverlaps returns the AllowedIPs ranges of a stored tunnel that
-// overlap the machine's current physical network. They are still routed into
-// the tunnel (and block rule-driven auto-connect); the pre-connect preview
-// warns about them. Empty when Table=off, which installs no routes at all.
-// Read-only.
-func (s *TunnelService) GetLANOverlaps(name string) ([]LANOverlap, error) {
-	cfg, err := s.tunnelStore.Load(name)
-	if err != nil {
-		return nil, err
-	}
+// GetLANOverlaps checks exactly the AllowedIPs shown in the preview. Taking
+// just the ranges avoids opening a second, possibly newer profile and keeps
+// the remaining configuration out of the request.
+func (s *TunnelService) GetLANOverlaps(ranges []string) []LANOverlap {
 	out := []LANOverlap{}
-	if strings.EqualFold(strings.TrimSpace(cfg.Interface.Table), "off") {
-		return out, nil
+	if len(ranges) == 0 {
+		return out
 	}
 	locals := network.LocalPhysicalAddrs()
-	for _, p := range cfg.Peers {
-		for _, cidr := range p.AllowedIPs {
-			ip, hit := network.LocalNetworkOverlapIn(cidr, locals)
-			if !hit {
-				continue
-			}
+	for _, cidr := range ranges {
+		if ip, hit := network.LocalNetworkOverlapIn(cidr, locals); hit {
 			out = append(out, LANOverlap{Range: strings.TrimSpace(cidr), Network: localNetworkOf(ip, locals)})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // localNetworkOf renders the on-link network of the local address ip, or the
