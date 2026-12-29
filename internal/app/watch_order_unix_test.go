@@ -63,7 +63,11 @@ func TestWatchFolderEventLimit(t *testing.T) {
 		}
 	}
 	f.start()
+	first := f.watcher.timers["a000.conf"]
 	f.write("z.conf", watchConf("9.9.9.9"))
+	if f.watcher.timers["a000.conf"] != first {
+		t.Fatal("an excluded file restarted another file's quiet period")
+	}
 	_, err := listWatchFolder(f.folder)
 	if err != errTooManyWatchFiles {
 		t.Fatalf("setup: %v", err)
@@ -197,5 +201,25 @@ func TestWatchFolderIgnoresOldFolderTimer(t *testing.T) {
 	f.flush()
 	if f.dns("a") != "9.9.9.9" {
 		t.Fatal("new folder's timer lost")
+	}
+}
+
+func TestWatchEventBurstSharesOnlyAnUnreadIndex(t *testing.T) {
+	f := newWatchFixture(t)
+	f.start()
+	f.write("one.conf", watchConf("1.1.1.1"))
+	f.write("two.conf", watchConf("2.2.2.2"))
+	first := f.watcher.timers["one.conf"]
+	if first.batch == nil || first.batch != f.watcher.timers["two.conf"].batch {
+		t.Fatal("each settled event would scan all sidecars independently")
+	}
+	f.watcher.settle(first)
+	f.write("one.conf", watchConf("3.3.3.3"))
+	if f.watcher.timers["one.conf"].batch == first.batch {
+		t.Fatal("a later event reused the index from before its import")
+	}
+	f.flush()
+	if f.dns("one") != "3.3.3.3" || f.dns("two") != "2.2.2.2" {
+		t.Fatal("a queued profile kept stale data")
 	}
 }

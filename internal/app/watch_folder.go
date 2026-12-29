@@ -105,6 +105,7 @@ type FolderWatcher struct {
 	folderErr string
 	present   bool // folder validated and listed by the last reload
 	timers    map[string]*watchTimer
+	queued    *watchScan // shared only until the first timer in the batch settles
 	settled   chan *watchTimer
 	files     map[string]bool // candidates selected by the same limit as a full scan
 	truncated bool
@@ -290,6 +291,13 @@ func (w *FolderWatcher) disarm() {
 
 // rescanFiles schedules every candidate file and forgets files that are gone.
 func (w *FolderWatcher) rescanFiles() {
+	w.refreshFiles("")
+}
+
+// At the file limit, an event can change which names are admitted. Only
+// reset quiet periods for affected files. An excluded file receiving a
+// steady stream of writes must not delay every other file indefinitely.
+func (w *FolderWatcher) refreshFiles(changedName string) {
 	names, err := listWatchFolder(w.folder)
 	complete := err == nil
 	w.truncated = errors.Is(err, errTooManyWatchFiles)
@@ -306,6 +314,7 @@ func (w *FolderWatcher) rescanFiles() {
 	for _, name := range names {
 		listed[name] = true
 	}
+	previous := w.files
 	w.files = listed
 	for name, timer := range w.timers {
 		if !listed[name] {
@@ -332,11 +341,10 @@ func (w *FolderWatcher) rescanFiles() {
 			w.saveObserved()
 		}
 	}
-	// Load the ownership index lazily after the quiet period, once per
-	// scan. Every actual update still checks ownership under the store lock.
-	batch := &watchScan{}
 	for _, name := range names {
-		w.scheduleFile(name, batch)
+		if changedName == "" || !previous[name] || name == changedName || numberedSibling(name, changedName) {
+			w.scheduleFile(name)
+		}
 	}
 }
 
@@ -371,7 +379,7 @@ func (w *FolderWatcher) handleEvent(ev watchEvent) {
 	// Recompute the sorted admission set at the limit. Deleting one file
 	// can admit a previously skipped file without a new event for it.
 	if (w.truncated && ev.Kind == watchRemoved) || (!w.files[name] && len(w.files) >= maxWatchFolderFiles) {
-		w.rescanFiles()
+		w.refreshFiles(name)
 		return
 	}
 	if !w.files[name] {
@@ -380,19 +388,23 @@ func (w *FolderWatcher) handleEvent(ev watchEvent) {
 		}
 		w.files[name] = true
 	}
-	w.scheduleFile(name, nil)
+	w.scheduleFile(name)
 	// A numbered copy depends on whether its unnumbered original exists.
 	// Only revisit siblings of this file, without scanning the directory.
-	original := strings.TrimSuffix(name, filepath.Ext(name))
 	for other := range w.files {
-		if !strings.HasPrefix(other, original+" ") {
-			continue
-		}
-		base := strings.TrimSuffix(other, filepath.Ext(other))
-		if match := numberedCopyPattern.FindStringSubmatch(base); match != nil && match[1] == original {
-			w.scheduleFile(other, nil)
+		if numberedSibling(other, name) {
+			w.scheduleFile(other)
 		}
 	}
+}
+
+func numberedSibling(name, original string) bool {
+	base := strings.TrimSuffix(original, filepath.Ext(original))
+	if !strings.HasPrefix(name, base+" ") {
+		return false
+	}
+	match := numberedCopyPattern.FindStringSubmatch(strings.TrimSuffix(name, filepath.Ext(name)))
+	return match != nil && match[1] == base
 }
 
 // An expired callback can already be queued when Stop runs. Pointer identity
@@ -407,11 +419,16 @@ type watchScan struct {
 	owners map[string]storage.WatchedTunnel
 }
 
-func (w *FolderWatcher) scheduleFile(name string, batch *watchScan) {
+func (w *FolderWatcher) scheduleFile(name string) {
+	// A burst of events and a full scan both need just one owner lookup.
+	// Start a new batch as soon as the old index could have been read.
+	if w.queued == nil {
+		w.queued = &watchScan{}
+	}
 	if previous := w.timers[name]; previous != nil {
 		previous.stop()
 	}
-	item := &watchTimer{name: name, batch: batch}
+	item := &watchTimer{name: name, batch: w.queued}
 	done := w.done
 	item.stop = w.after(w.quiet, func() {
 		select {
@@ -423,6 +440,7 @@ func (w *FolderWatcher) scheduleFile(name string, batch *watchScan) {
 }
 
 func (w *FolderWatcher) stopTimers() {
+	w.queued = nil
 	for name, timer := range w.timers {
 		timer.stop()
 		delete(w.timers, name)
@@ -434,6 +452,9 @@ func (w *FolderWatcher) settle(item *watchTimer) {
 		return
 	}
 	delete(w.timers, item.name)
+	if w.queued == item.batch {
+		w.queued = nil
+	}
 	if w.present {
 		w.applyName(item.name, item.batch)
 	}
@@ -489,7 +510,7 @@ func (w *FolderWatcher) applyName(name string, batch *watchScan) {
 	case watchStateApplied:
 		delete(w.issues, name)
 	case watchStateRetry:
-		w.scheduleFile(name, nil)
+		w.scheduleFile(name)
 	default:
 		if prev, ok := w.issues[name]; !ok || prev != issue {
 			slog.Warn("watch folder: file not applied", "file", name, "state", issue.State, "tunnel", issue.Tunnel, "error", issue.Error)
@@ -535,9 +556,6 @@ func (w *FolderWatcher) applyFile(path string, batch *watchScan) (WatchFileStatu
 	content := string(data)
 	store := w.service.tunnelStore
 
-	if batch == nil {
-		batch = &watchScan{}
-	}
 	if batch.owners == nil {
 		batch.owners, err = store.WatchedTunnels()
 		if err != nil {
