@@ -202,6 +202,21 @@ func (h *Helper) handleConnect(params json.RawMessage) (interface{}, error) {
 	if req.Config == nil {
 		return nil, fmt.Errorf("config is required")
 	}
+	// The caller loads a saved file before making the RPC. If an edit
+	// won connectMu in between, never connect the obsolete snapshot.
+	if req.CheckStored {
+		if h.userTunnelStore == nil {
+			return nil, fmt.Errorf("connect: profile store unavailable")
+		}
+		current, err := h.userTunnelStore.Load(req.Config.Name)
+		if err != nil {
+			return nil, err
+		}
+		if config.Serialize(current) != config.Serialize(req.Config) {
+			return nil, fmt.Errorf("profile changed before connect, refresh and try again")
+		}
+		req.Config = current
+	}
 	// Re-validate config server-side (don't trust client).
 	if result := config.Validate(req.Config); !result.IsValid() {
 		return nil, fmt.Errorf("invalid config: %s", strings.Join(result.ErrorMessages(), "; "))

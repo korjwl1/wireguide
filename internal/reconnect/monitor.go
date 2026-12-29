@@ -133,6 +133,11 @@ type Monitor struct {
 	// in that state too, otherwise nothing ever retries them (issue #44).
 	desiredActiveFn func() bool
 
+	// networkChangeFn, when set, runs on every primary-interface change the
+	// network detector reports, whether or not a reconnect follows. The
+	// detector already ignores the VPN's own interfaces.
+	networkChangeFn func()
+
 	// healthCheckEnabled controls whether the periodic handshake age
 	// check runs in monitorLoop. Can be toggled at runtime via
 	// SetHealthCheck. Default: false.
@@ -258,6 +263,14 @@ func (m *Monitor) SetDesiredActiveFn(fn func() bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.desiredActiveFn = fn
+}
+
+// SetNetworkChangeFn registers fn to run on each underlay network change
+// (Wi-Fi, Ethernet, handover). fn must not block.
+func (m *Monitor) SetNetworkChangeFn(fn func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.networkChangeFn = fn
 }
 
 // shouldTriggerReconnect reports whether a wake or network-change event
@@ -876,6 +889,12 @@ func (m *Monitor) triggerLoop() {
 			}
 		case <-netCh:
 			slog.Info("primary interface change detected, triggering reconnect")
+			m.mu.Lock()
+			observe := m.networkChangeFn
+			m.mu.Unlock()
+			if observe != nil {
+				observe()
+			}
 			if m.shouldTriggerReconnect() {
 				m.triggerReconnect()
 			}

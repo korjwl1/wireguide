@@ -23,6 +23,8 @@ func (p PingResponse) GUIKnown() bool { return MinorOf(p.Version) >= 2 }
 // ConnectRequest is the parameter for Tunnel.Connect.
 type ConnectRequest struct {
 	Config *domain.WireGuardConfig `json:"config"`
+	// CheckStored rejects a stale saved profile after waiting for another edit.
+	CheckStored bool `json:"check_stored,omitempty"`
 }
 
 // ConnectionStatus is the wire representation of the tunnel connection state.
@@ -107,7 +109,16 @@ type DeleteRequest struct {
 
 // ActiveTunnelsResponse lists all currently active tunnel names.
 type ActiveTunnelsResponse struct {
-	Names []string `json:"names"`
+	Names         []string `json:"names"`
+	WantedTunnels []string `json:"wanted_tunnels,omitempty"`
+}
+
+// CommitEditResponse distinguishes a deferral from a concurrent edit.
+// A zero value must never be mistaken for a successful publication.
+type CommitEditResponse struct {
+	Applied bool `json:"applied,omitempty"`
+	Busy    bool `json:"busy,omitempty"`
+	Changed bool `json:"changed,omitempty"`
 }
 
 // BoolResponse wraps a single bool.

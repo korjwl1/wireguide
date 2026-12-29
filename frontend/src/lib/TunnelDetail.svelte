@@ -473,6 +473,9 @@
             <span class="auto-chip auto-chip-{verdictTone(autoVerdict)}" title={autoLine}>{autoLine}</span>
           </div>
         {/if}
+        {#if $selectedTunnel.folder_managed}
+          <p class="hero-managed-line">{$t('tunnel.folder_managed')}</p>
+        {/if}
       </div>
     </div>
 
@@ -938,6 +941,11 @@
   .hero-card.hero-warning .hero-state-text { color: var(--orange, #FF9500); }
   .hero-sep { color: var(--text-muted); opacity: 0.6; }
   .hero-dns-line { margin-top: 6px; min-width: 0; }
+  .hero-managed-line {
+    margin: 6px 0 0;
+    font: 400 11px/15px var(--font-sans);
+    color: var(--text-secondary);
+  }
   .dns-chip {
     display: inline-block;
     max-width: 100%;

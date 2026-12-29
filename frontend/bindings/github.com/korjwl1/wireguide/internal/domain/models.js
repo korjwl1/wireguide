@@ -153,6 +153,15 @@ export class ConnectionStatus {
         }
         if (/** @type {any} */(false)) {
             /**
+             * WantedTunnels includes reconnect and crash-restore intent, including
+             * intervals with no transport. It is not an indication of connectivity.
+             * @member
+             * @type {string[] | undefined}
+             */
+            this["wanted_tunnels"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
              * Tunnels carries per-tunnel status for multi-tunnel setups. The frontend
              * uses this to show stats for the selected tunnel rather than the "primary".
              * @member
@@ -171,13 +180,17 @@ export class ConnectionStatus {
      */
     static createFrom($$source = {}) {
         const $$createField11_0 = $$createType0;
-        const $$createField12_0 = $$createType2;
+        const $$createField12_0 = $$createType0;
+        const $$createField13_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("active_tunnels" in $$parsedSource) {
             $$parsedSource["active_tunnels"] = $$createField11_0($$parsedSource["active_tunnels"]);
         }
+        if ("wanted_tunnels" in $$parsedSource) {
+            $$parsedSource["wanted_tunnels"] = $$createField12_0($$parsedSource["wanted_tunnels"]);
+        }
         if ("tunnels" in $$parsedSource) {
-            $$parsedSource["tunnels"] = $$createField12_0($$parsedSource["tunnels"]);
+            $$parsedSource["tunnels"] = $$createField13_0($$parsedSource["tunnels"]);
         }
         return new ConnectionStatus(/** @type {Partial<ConnectionStatus>} */($$parsedSource));
     }

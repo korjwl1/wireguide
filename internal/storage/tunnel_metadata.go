@@ -27,6 +27,14 @@ type TunnelMeta struct {
 	// (issue #17). 0 means "unknown" (tunnel predates this field) — callers
 	// fall back to the mtime.
 	CreatedUnix int64 `json:"created_unix,omitempty"`
+	// WatchFile is the absolute path of the watch-folder file this tunnel
+	// was imported from (issue #60). Only tunnels that carry it are updated
+	// from the folder; a tunnel created any other way is never overwritten.
+	// It follows the tunnel through Rename and disappears with Delete.
+	WatchFile string `json:"watch_file,omitempty"`
+	// WatchSHA256 is the hex SHA-256 of the WatchFile content last applied
+	// to this tunnel, so an unchanged file is not applied again.
+	WatchSHA256 string `json:"watch_sha256,omitempty"`
 	// HealthCheck overrides the global handshake health check for this
 	// tunnel: HealthCheckOn, HealthCheckOff, or HealthCheckInherit / ""
 	// (follow the global setting). Unknown values read as inherit.

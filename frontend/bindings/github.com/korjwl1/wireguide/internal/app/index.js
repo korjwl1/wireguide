@@ -23,5 +23,7 @@ export {
     SettingsPatch,
     TunnelInfo,
     UpdateState,
+    WatchFileStatus,
+    WatchFolderStatus,
     ZipImportResult
 } from "./models.js";

@@ -219,7 +219,7 @@ func cmdConnect(args []string) int {
 	// Connect can take a while (handshake, route setup).
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := c.CallWithContext(ctx, ipc.MethodConnect, ipc.ConnectRequest{Config: cfg}, nil); err != nil {
+	if err := c.CallWithContext(ctx, ipc.MethodConnect, ipc.ConnectRequest{Config: cfg, CheckStored: true}, nil); err != nil {
 		fmt.Fprintln(os.Stderr, "connect:", err)
 		return 1
 	}

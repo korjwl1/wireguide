@@ -852,6 +852,14 @@ export class SettingsPatch {
              */
             this["notify_auto_changes"] = undefined;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * WatchFolder is GUI-only; "" turns the watch folder off.
+             * @member
+             * @type {string | null | undefined}
+             */
+            this["watch_folder"] = undefined;
+        }
 
         Object.assign(this, $$source);
     }
@@ -947,6 +955,15 @@ export class TunnelInfo {
         }
         if (/** @type {any} */(false)) {
             /**
+             * FolderManaged marks a tunnel imported from (or adopted by) the
+             * current watch folder: a change to its file overwrites in-app edits.
+             * @member
+             * @type {boolean | undefined}
+             */
+            this["folder_managed"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
              * Warnings carries non-blocking lint findings from ImportConfig
              * (currently the cross-tunnel shared-Address note, severity info) so the
              * UI can surface them after a successful import.
@@ -966,13 +983,13 @@ export class TunnelInfo {
      */
     static createFrom($$source = {}) {
         const $$createField8_0 = $$createType4;
-        const $$createField9_0 = $$createType8;
+        const $$createField10_0 = $$createType8;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("dns_domains" in $$parsedSource) {
             $$parsedSource["dns_domains"] = $$createField8_0($$parsedSource["dns_domains"]);
         }
         if ("warnings" in $$parsedSource) {
-            $$parsedSource["warnings"] = $$createField9_0($$parsedSource["warnings"]);
+            $$parsedSource["warnings"] = $$createField10_0($$parsedSource["warnings"]);
         }
         return new TunnelInfo(/** @type {Partial<TunnelInfo>} */($$parsedSource));
     }
@@ -1062,6 +1079,109 @@ export class UpdateState {
 }
 
 /**
+ * WatchFileStatus describes a watch-folder file that was not applied.
+ */
+export class WatchFileStatus {
+    /**
+     * Creates a new WatchFileStatus instance.
+     * @param {Partial<WatchFileStatus>} [$$source = {}] - The source object to create the WatchFileStatus.
+     */
+    constructor($$source = {}) {
+        if (!("file" in $$source)) {
+            /**
+             * base name inside the folder
+             * @member
+             * @type {string}
+             */
+            this["file"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["tunnel"] = undefined;
+        }
+        if (!("state" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["state"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["error"] = undefined;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WatchFileStatus instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {WatchFileStatus}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new WatchFileStatus(/** @type {Partial<WatchFileStatus>} */($$parsedSource));
+    }
+}
+
+/**
+ * WatchFolderStatus is the watch folder's current state. Files lists only
+ * files that need the user's attention.
+ */
+export class WatchFolderStatus {
+    /**
+     * Creates a new WatchFolderStatus instance.
+     * @param {Partial<WatchFolderStatus>} [$$source = {}] - The source object to create the WatchFolderStatus.
+     */
+    constructor($$source = {}) {
+        if (!("folder" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["folder"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["error"] = undefined;
+        }
+        if (!("files" in $$source)) {
+            /**
+             * @member
+             * @type {WatchFileStatus[]}
+             */
+            this["files"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new WatchFolderStatus instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {WatchFolderStatus}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType10;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("files" in $$parsedSource) {
+            $$parsedSource["files"] = $$createField2_0($$parsedSource["files"]);
+        }
+        return new WatchFolderStatus(/** @type {Partial<WatchFolderStatus>} */($$parsedSource));
+    }
+}
+
+/**
  * ZipImportResult holds the outcome of importing one .conf entry from a zip.
  */
 export class ZipImportResult {
@@ -1122,3 +1242,5 @@ const $$createType5 = DomainCheck.createFrom;
 const $$createType6 = $Create.Array($$createType5);
 const $$createType7 = config$0.Diagnostic.createFrom;
 const $$createType8 = $Create.Array($$createType7);
+const $$createType9 = WatchFileStatus.createFrom;
+const $$createType10 = $Create.Array($$createType9);

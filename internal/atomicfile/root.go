@@ -24,6 +24,12 @@ func WriteInRoot(root *os.Root, name string, data []byte, perm os.FileMode) erro
 	if err := f.Close(); err != nil {
 		return err
 	}
+	return PublishInRoot(root, temp, name)
+}
+
+// PublishInRoot installs a complete, already synced snapshot staged in
+// the same directory, retaining the creator's ownership and permissions.
+func PublishInRoot(root *os.Root, temp, name string) error {
 	if err := replaceInRoot(root, temp, name); err != nil {
 		return err
 	}

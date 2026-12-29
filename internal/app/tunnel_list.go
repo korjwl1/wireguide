@@ -2,6 +2,7 @@ package app
 
 import (
 	"log/slog"
+	"path/filepath"
 
 	"github.com/korjwl1/wireguide/internal/diag"
 	"github.com/korjwl1/wireguide/internal/ipc"
@@ -19,6 +20,12 @@ func (s *TunnelService) ListTunnelsLocal() ([]TunnelInfo, error) {
 		return nil, err
 	}
 	lastUsed := s.lastUsedByTunnel()
+	watchFolder := ""
+	if s.settingsStore != nil {
+		if settings, err := s.settingsStore.Load(); err == nil && settings != nil {
+			watchFolder = settings.WatchFolder
+		}
+	}
 	var result []TunnelInfo
 	for _, name := range names {
 		cfg, meta, err := s.tunnelStore.LoadWithMeta(name)
@@ -32,9 +39,11 @@ func (s *TunnelService) ListTunnelsLocal() ([]TunnelInfo, error) {
 		}
 		notes := ""
 		latencyProbeTarget := ""
+		folderManaged := false
 		if meta != nil {
 			notes = meta.Notes
 			latencyProbeTarget = meta.LatencyProbeTarget
+			folderManaged = watchFolder != "" && meta.WatchFile != "" && filepath.Dir(meta.WatchFile) == watchFolder
 		}
 		// Date-added: the stamped creation time (survives edits, issue #17);
 		// mtime fallback only for tunnels created before stamping existed.
@@ -56,6 +65,7 @@ func (s *TunnelService) ListTunnelsLocal() ([]TunnelInfo, error) {
 			LastUsedUnix:       lastUsed[name],
 			DNSMode:            dnsMode.Mode,
 			DNSDomains:         dnsMode.Domains,
+			FolderManaged:      folderManaged,
 		})
 	}
 	return result, nil

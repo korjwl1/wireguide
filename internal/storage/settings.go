@@ -53,6 +53,11 @@ type Settings struct {
 	// that predates the field keeps the default (false: opt-in).
 	NotifyAutoChanges bool `json:"notify_auto_changes"`
 
+	// WatchFolder is an absolute folder path whose WireGuard .conf files the
+	// GUI imports, and updates when they change (issue #60). Empty disables
+	// it. GUI-only: the helper never reads the folder.
+	WatchFolder string `json:"watch_folder,omitempty"`
+
 	// WifiRules holds the LEGACY SSID-based auto-connect / auto-disconnect
 	// policy. Retained for migration; superseded by Automation. Once
 	// Automation is populated it is the source of truth and WifiRules is

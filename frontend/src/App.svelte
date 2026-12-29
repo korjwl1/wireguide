@@ -479,6 +479,8 @@
   }
 
   let editorIsNew = false;
+  // A file change in the watch folder overwrites edits to such a tunnel.
+  $: editorFolderManaged = !editorIsNew && ($tunnels || []).some(x => x.name === editorOriginalName && x.folder_managed);
 
   async function handleNewTunnelOpen() {
     const myGen = ++editGen;
@@ -909,6 +911,7 @@
           errors={editorErrors}
           isNew={editorIsNew}
           lintName={editorIsNew ? '' : editorOriginalName}
+          notice={editorFolderManaged ? $t('tunnel.folder_managed') : ''}
           nameEditable={true}
           on:save={doSave}
           on:cancel={() => showEditor = false} />

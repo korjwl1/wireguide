@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -108,7 +109,7 @@ func (s *TunnelService) Connect(name string) error {
 	s.userActions.Begin(name, true)
 	defer s.userActions.End(name, true)
 	return s.callLong(ipc.MethodConnect, ipc.ConnectRequest{
-		Config: cfg,
+		Config: cfg, CheckStored: true,
 	}, nil)
 }
 
@@ -265,22 +266,14 @@ func (s *TunnelService) GetTunnelDetail(name string) (*domain.WireGuardConfig, e
 	return s.tunnelStore.Load(name)
 }
 
-// isActiveTunnel returns true if `name` is currently up. Uses the
-// multi-tunnel ActiveTunnels list, NOT ActiveName, because the
-// latter only returns the lexicographically-first connected tunnel
-// — which made delete/rename/update incorrectly succeed against a
-// non-primary connected tunnel and orphan the live interface.
+// The helper retains a configuration during reconnect backoff or pending
+// restoration even if the transport has disappeared. Both states block edits.
 func (s *TunnelService) isActiveTunnel(name string) (bool, error) {
 	var resp ipc.ActiveTunnelsResponse
 	if err := s.call(ipc.MethodActiveTunnels, nil, &resp); err != nil {
 		return false, err
 	}
-	for _, n := range resp.Names {
-		if n == name {
-			return true, nil
-		}
-	}
-	return false, nil
+	return slices.Contains(resp.Names, name) || slices.Contains(resp.WantedTunnels, name), nil
 }
 
 // ProfileMutationResult reports a committed profile change whose auxiliary

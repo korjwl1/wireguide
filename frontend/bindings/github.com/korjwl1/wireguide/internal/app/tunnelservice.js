@@ -100,6 +100,15 @@ export function CheckSSIDPermission() {
 }
 
 /**
+ * ChooseWatchFolder shows a native folder picker and returns the chosen
+ * folder, or "" when the user cancelled. It does not save the setting.
+ * @returns {$CancellablePromise<string>}
+ */
+export function ChooseWatchFolder() {
+    return $Call.ByID(4022960451);
+}
+
+/**
  * ClearConnectionHistory wipes the history file.
  * @returns {$CancellablePromise<void>}
  */
@@ -408,6 +417,16 @@ export function GetVersion() {
 }
 
 /**
+ * GetWatchFolderStatus returns the watch folder's current state.
+ * @returns {$CancellablePromise<$models.WatchFolderStatus>}
+ */
+export function GetWatchFolderStatus() {
+    return $Call.ByID(2988982068).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType26($result);
+    }));
+}
+
+/**
  * ImportConfig parses, validates, and saves a tunnel config under the given
  * name. Returns a TunnelInfo for optimistic UI display.
  * @param {string} name
@@ -416,7 +435,7 @@ export function GetVersion() {
  */
 export function ImportConfig(name, content) {
     return $Call.ByID(2459134310, name, content).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType27($result);
+        return $$createType28($result);
     }));
 }
 
@@ -430,7 +449,7 @@ export function ImportConfig(name, content) {
  */
 export function ImportQRFromBytes(data, name) {
     return $Call.ByID(3817928306, data, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType27($result);
+        return $$createType28($result);
     }));
 }
 
@@ -443,7 +462,7 @@ export function ImportQRFromBytes(data, name) {
  */
 export function ImportQRFromPath(path, name) {
     return $Call.ByID(2544386800, path, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType27($result);
+        return $$createType28($result);
     }));
 }
 
@@ -455,7 +474,7 @@ export function ImportQRFromPath(path, name) {
  */
 export function ImportZip(path) {
     return $Call.ByID(976469479, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType29($result);
+        return $$createType30($result);
     }));
 }
 
@@ -467,7 +486,7 @@ export function ImportZip(path) {
  */
 export function ImportZipData(data) {
     return $Call.ByID(2432663343, data).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType29($result);
+        return $$createType30($result);
     }));
 }
 
@@ -485,7 +504,7 @@ export function ImportZipData(data) {
  */
 export function LintConfig(editing, content) {
     return $Call.ByID(165708614, editing, content).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType31($result);
+        return $$createType32($result);
     }));
 }
 
@@ -496,7 +515,7 @@ export function LintConfig(editing, content) {
  */
 export function ListTunnels() {
     return $Call.ByID(3587038916).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType32($result);
+        return $$createType33($result);
     }));
 }
 
@@ -511,7 +530,7 @@ export function ListTunnels() {
  */
 export function ListTunnelsLocal() {
     return $Call.ByID(3031176175).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType32($result);
+        return $$createType33($result);
     }));
 }
 
@@ -608,7 +627,7 @@ export function RenameTunnel(oldName, newName) {
  */
 export function ResolveHost(name) {
     return $Call.ByID(3083149897, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType34($result);
+        return $$createType35($result);
     }));
 }
 
@@ -620,7 +639,7 @@ export function ResolveHost(name) {
  */
 export function RunDNSLeakTest() {
     return $Call.ByID(2469114850).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType36($result);
+        return $$createType37($result);
     }));
 }
 
@@ -746,7 +765,7 @@ export function SetTunnelBackend(backend) {
  * SetTunnelHealthCheck persists the tunnel's health-check override in its
  * .meta.json sidecar. "inherit" is stored as the absent field, so a tunnel
  * that never overrode the setting keeps a byte-identical sidecar. The helper
- * reads the sidecar on each health-check tick, so a change applies without
+ * checks the sidecar before a stale retry, so a change applies without
  * reconnecting.
  * @param {string} name
  * @param {string} value
@@ -831,7 +850,7 @@ export function TunnelExists(name) {
  */
 export function UpdateConfig(name, content) {
     return $Call.ByID(660046974, name, content).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType31($result);
+        return $$createType32($result);
     }));
 }
 
@@ -885,14 +904,15 @@ const $$createType22 = domain$0.WireGuardConfig.createFrom;
 const $$createType23 = $Create.Nullable($$createType22);
 const $$createType24 = healthcheck$0.Config.createFrom;
 const $$createType25 = $models.UpdateState.createFrom;
-const $$createType26 = $models.TunnelInfo.createFrom;
-const $$createType27 = $Create.Nullable($$createType26);
-const $$createType28 = $models.ZipImportResult.createFrom;
-const $$createType29 = $Create.Array($$createType28);
-const $$createType30 = config$0.Diagnostic.createFrom;
-const $$createType31 = $Create.Array($$createType30);
-const $$createType32 = $Create.Array($$createType26);
-const $$createType33 = $models.ResolveResult.createFrom;
-const $$createType34 = $Create.Nullable($$createType33);
-const $$createType35 = $models.DNSLeakResult.createFrom;
-const $$createType36 = $Create.Nullable($$createType35);
+const $$createType26 = $models.WatchFolderStatus.createFrom;
+const $$createType27 = $models.TunnelInfo.createFrom;
+const $$createType28 = $Create.Nullable($$createType27);
+const $$createType29 = $models.ZipImportResult.createFrom;
+const $$createType30 = $Create.Array($$createType29);
+const $$createType31 = config$0.Diagnostic.createFrom;
+const $$createType32 = $Create.Array($$createType31);
+const $$createType33 = $Create.Array($$createType27);
+const $$createType34 = $models.ResolveResult.createFrom;
+const $$createType35 = $Create.Nullable($$createType34);
+const $$createType36 = $models.DNSLeakResult.createFrom;
+const $$createType37 = $Create.Nullable($$createType36);

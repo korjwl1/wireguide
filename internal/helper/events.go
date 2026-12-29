@@ -73,12 +73,13 @@ func pingTargetForTunnel(cfg *domain.WireGuardConfig, fallbackEndpoint, customTa
 // AllStatuses(), doubling UAPI round-trips on every 1Hz tick for the
 // common single-tunnel case.
 func (h *Helper) statusDTO() ipc.ConnectionStatus {
+	wanted := h.wantedTunnelNames()
 	allStats := h.manager.AllStatuses()
 	if len(allStats) == 0 {
 		// Mirror the previous Status()==nil behavior with an empty
 		// disconnected struct so subscribers don't spuriously see
 		// "tunnel disappeared" events on idle helpers.
-		return ipc.ConnectionStatus{State: domain.StateDisconnected}
+		return ipc.ConnectionStatus{State: domain.StateDisconnected, WantedTunnels: wanted}
 	}
 
 	// Pick the primary the same way manager.Status() did: prefer
@@ -97,10 +98,11 @@ func (h *Helper) statusDTO() ipc.ConnectionStatus {
 		}
 	}
 	if primary == nil {
-		return ipc.ConnectionStatus{State: domain.StateDisconnected}
+		return ipc.ConnectionStatus{State: domain.StateDisconnected, WantedTunnels: wanted}
 	}
 	result := *primary
 	result.ActiveTunnels = h.manager.ActiveTunnels()
+	result.WantedTunnels = wanted
 
 	// Snapshot the latency cache once per call so we don't take the
 	// lock per-tunnel inside the loop.

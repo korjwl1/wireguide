@@ -63,6 +63,7 @@ That means most of WireGuide runs silently in the background.
 ### What the user sees
 
 - Drag-and-drop `.conf` import (also QR and ZIP)
+- An optional **watch folder** (Settings → General): `.conf` files added to or changed in it are imported or updated automatically, so a synced folder (iCloud Drive, Dropbox, a network share) keeps tunnels in step across computers. The folder is watched with OS file events (FSEvents on macOS, inotify on Linux, ReadDirectoryChangesW on Windows), not polled. Edits made from another computer on an SMB or NFS mount produce no local event, so they are picked up at the next rescan (app start, wake, network change or settings change). A tunnel you created yourself is never overwritten: a file with the same name is adopted only if its config is identical, and skipped otherwise. Sync conflict copies are skipped, a connected tunnel is updated after it disconnects, and deleting a file keeps its tunnel
 - A list of tunnels, each with one big toggle (sortable, resizable, optional compact mode)
 - A tray icon that shows whether you're connected
 - Per-tunnel **Automation** — connect or disconnect a tunnel automatically based on which network you're on (by Wi-Fi SSID, subnet, or the router's MAC address, with "is" / "is not" matching; rules are ordered by priority and drag-reorderable). On macOS 14+, Wi-Fi (SSID) rules need Location Services permission for WireGuide; without it the Wi-Fi name is unknown and "is not" SSID rules hold (see [below](#command-line))
