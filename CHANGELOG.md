@@ -4,6 +4,9 @@ All notable changes to WireGuide will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **macOS tunnel buffers (#83)** - WireGuide requests 8 MiB for each utun socket buffer. If the kernel reports `ENOBUFS`, it halves the request while it still exceeds the existing size and is at least 256 KiB. Debug logs show the resulting sizes. Packet writes that return `ENOBUFS` now get up to 20 retries with a requested delay of 200 µs each. The throughput impact in WireGuide has yet to be measured.
+
 ## [0.7.1] - 2026-12-12
 
 ### Added

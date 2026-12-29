@@ -191,6 +191,9 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 
 	slog.Info("TUN device created", "interface", ifaceName)
 
+	// macOS: larger utun socket buffers and ENOBUFS write retry (#83).
+	tunDev = wrapPlatformTUN(tunDev, ifaceName)
+
 	// Use a verbose logger routed to slog so handshake failures / peer
 	// rejections / MTU issues aren't invisible. Previously this was
 	// LogLevelSilent which made debugging impossible.
