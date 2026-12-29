@@ -395,6 +395,25 @@
       "net_unknown_restricted": "この Mac では位置情報サービスが制限されています — Wi-Fi 名が不明のため「でない」SSID ルールは保留中です"
     }
   },
+  "preview": {
+    "title": "接続すると変わること",
+    "loading": "保存された設定を確認中…",
+    "dns_global_mac": "すべてのネットワークサービスで {servers} と、接続中の他のトンネルの DNS サーバーを併用します。",
+    "dns_global": "{servers} と、接続中の他のトンネルの DNS サーバーを併用します。",
+    "dns_split": "{domains} の問い合わせを {servers} に送信します。他のドメインの DNS 設定は変わりません。",
+    "dns_split_linux": "systemd-resolved の実行中は、{domains} の問い合わせを {servers} に送信します。",
+    "dns_split_unsupported": "この環境はスプリット DNS（{domains}）に対応していないため、接続に失敗します。",
+    "dns_split_unknown": "{domains} のスプリット DNS への対応を確認できませんでした。接続に失敗する場合があります。",
+    "dns_search": "DNS 検索リストに {domains} を追加します。",
+    "dns_none": "DNS は変更しません。",
+    "routes_full": "AllowedIPs はすべての IPv4 および IPv6 アドレスを含みます。",
+    "routes_family": "AllowedIPs はすべての {family} アドレスを含みます。",
+    "routes_split": "設定されたネットワーク範囲には {ranges} が含まれます。",
+    "routes_both_attempted": "この OS は IPv4 と IPv6 の両方にデフォルトルートを設定しようとします。AllowedIPs の範囲外では通信できない場合があります。",
+    "routes_none": "Table=off のため、ルートは手動で追加してください。",
+    "routes_overlap": "{range} はローカルネットワーク（{network}）と重複しています。ローカル通信に影響する可能性があるため、自動接続をスキップします。",
+    "routes_unknown": "ルートがローカルネットワークと重複するか確認できませんでした。"
+  },
   "ping_health": {
     "title": "応答がない場合に自動再接続",
     "enable": "このトンネルの応答を確認",

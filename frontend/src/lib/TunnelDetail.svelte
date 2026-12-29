@@ -1,7 +1,7 @@
 <script>
  import { modal, backdrop } from './modal.js';
   import { tunnelState, tunnelStatus } from './tunnel-state.js';
-  import { tunnels, selectedTunnel, connectionStatus, refreshTunnels, refreshStatus } from '../stores/tunnels.js';
+  import { tunnels, selectedTunnel, connectionStatus, refreshTunnels, refreshStatus, tunnelConfigRevision } from '../stores/tunnels.js';
   import Icon from './Icon.svelte';
   import { t } from '../i18n/index.js';
   import { errText } from './errors.js';
@@ -13,6 +13,7 @@
   import { parseDnsEntries, dnsChip } from './dns-mode.js';
   import { automationVerdicts } from '../stores/automation.js';
   import { verdictText, verdictTone } from './automationLine.js';
+  import { connectPreview, previewInputs } from './connect-preview.js';
 
   export let TunnelService;
   const dispatch = createEventDispatcher();
@@ -25,12 +26,8 @@
   let loading = false;
   let error = '';
 
-  // Track the last name we issued loadDetail for. The
-  // selectedTunnel store emits a fresh object reference on every
-  // status change (refreshTunnels and the per-tick is_connected
-  // diff both call .set/.update), which without this gate would
-  // trigger two RPCs every second. We only re-fetch when the
-  // *name* actually changes.
+  // Only a selection change should flush local edits. Refreshing routes
+  // for the same name must not overwrite unsaved notes or latency targets.
   let lastLoadedName = '';
   $: if ($selectedTunnel && $selectedTunnel.name !== lastLoadedName) {
     // Flush any pending edit for the previous tunnel BEFORE we reset the
@@ -53,13 +50,13 @@
       latencyTargetSaveTimer = null;
     }
     lastLoadedName = $selectedTunnel.name;
+    error = '';
     notesValue = $selectedTunnel.notes || '';
     notesSaved = notesValue;
     notesError = '';
     latencyTargetValue = $selectedTunnel.latency_probe_target || '';
     latencyTargetSaved = latencyTargetValue;
     latencyTargetError = '';
-    loadDetail($selectedTunnel.name);
   }
 
   // Per-tunnel notes. Populated from TunnelInfo.notes in the store, edited
@@ -200,6 +197,7 @@
   $: autoLine = autoVerdict ? verdictText($t, autoVerdict) : '';
 
   onDestroy(() => {
+    detailGeneration++;
     if (notesSaveTimer) clearTimeout(notesSaveTimer);
     if (latencyTargetSaveTimer) clearTimeout(latencyTargetSaveTimer);
     // Best-effort flush on unmount (e.g. user deselected the tunnel
@@ -219,21 +217,45 @@
   $: noHandshake = isConnected && !status.last_handshake;
 
   let detailGeneration = 0;
-  async function loadDetail(name) {
+  let detailError = '';
+  let previewOpen = false;
+  let previewLines = [];
+
+  // Selection objects also change on status ticks. Depend only on their
+  // primitive name and the explicit config revision (including folder edits).
+  $: selectedName = $selectedTunnel?.name;
+  $: loadDetail(selectedName, $tunnelConfigRevision);
+  $: if (isConnected || isConnecting) previewOpen = false;
+
+  async function loadDetail(name, revision) {
     const generation = ++detailGeneration;
+    const current = () => generation === detailGeneration &&
+      revision === $tunnelConfigRevision && $selectedTunnel?.name === name;
+    detail = null;
+    detailError = '';
+    previewLines = [];
+    if (!name) return;
     try {
       const value = await TunnelService.GetTunnelDetail(name);
-      if (generation !== detailGeneration || $selectedTunnel?.name !== name) return;
+      if (!current()) return;
       detail = value;
-      error = '';
+      if (!previewOpen) return;
+      const { overlaps, splitSupported } = await previewInputs(TunnelService, value);
+      if (!current() || !previewOpen) return;
+      previewLines = connectPreview(value, overlaps, {
+        splitSupported,
+        platform: typeof navigator !== 'undefined' ? navigator.platform : '',
+      });
     } catch (e) {
-      if (generation !== detailGeneration || $selectedTunnel?.name !== name) return;
-      detail = null;
-      // Surface the failure rather than silently leaving the panel
-      // blank — most failures here are "tunnel was deleted" or
-      // "config is corrupt" which the user can act on.
-      error = errText(e);
+      if (current()) detailError = errText(e);
     }
+  }
+
+  function togglePreview() {
+    previewOpen = !previewOpen;
+    previewLines = [];
+    // The LAN or profile may have changed since the last expansion.
+    if (previewOpen) loadDetail(selectedName, $tunnelConfigRevision);
   }
 
   function connect() {
@@ -474,6 +496,28 @@
       {/if}
     </div>
 
+    {#if !isConnected && !isConnecting}
+      <div class="connect-preview">
+        <button class="preview-toggle" on:click={togglePreview} aria-expanded={previewOpen}>
+          <Icon name={previewOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+          <span>{$t('preview.title')}</span>
+        </button>
+        {#if previewOpen}
+          <ul class="preview-list" aria-live="polite">
+            {#if detailError}
+              <li class="preview-error">{detailError}</li>
+            {:else}
+              {#each previewLines as line}
+                <li class="preview-{line.tone}">{$t(line.key, line.params)}</li>
+              {:else}
+                <li>{$t('preview.loading')}</li>
+              {/each}
+            {/if}
+          </ul>
+        {/if}
+      </div>
+    {/if}
+
     <!-- STATS HERO: big numbers, colored icons, 3-up grid -->
     {#if isConnected && status.state === 'connected'}
       <div class="stats-hero">
@@ -610,6 +654,9 @@
       {/if}
     </div>
 
+    {#if detailError && !previewOpen}
+      <div class="error-msg">{detailError}</div>
+    {/if}
     {#if error}
       <div class="error-msg">{error}</div>
     {/if}
@@ -921,6 +968,30 @@
   .primary-action {
     margin-bottom: 18px;
   }
+  .connect-preview { margin: -8px 0 18px; }
+  .preview-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: 500 12px/16px var(--font-sans);
+    cursor: pointer;
+  }
+  .preview-list {
+    margin: 6px 0 0;
+    padding: 8px 12px 8px 28px;
+    border: 0.5px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-card);
+    font: 400 12px/18px var(--font-sans);
+    color: var(--text-secondary);
+  }
+  .preview-list li + li { margin-top: 4px; }
+  .preview-warn { color: var(--orange, #FF9500); }
+  .preview-error { color: var(--red, #FF3B30); font-weight: 600; }
   .btn-primary-large {
     width: 100%;
     height: 48px;

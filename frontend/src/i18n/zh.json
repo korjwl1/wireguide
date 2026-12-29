@@ -395,6 +395,25 @@
       "net_unknown_restricted": "此 Mac 上的定位服务受到限制 — 无法获取 Wi-Fi 名称，“不是” SSID 规则暂缓"
     }
   },
+  "preview": {
+    "title": "连接后将发生的更改",
+    "loading": "正在检查已保存的设置…",
+    "dns_global_mac": "所有网络服务都将使用 {servers} 以及其他已连接隧道的 DNS 服务器。",
+    "dns_global": "使用 {servers} 以及其他已连接隧道的 DNS 服务器。",
+    "dns_split": "将对 {domains} 的查询发送到 {servers}。其他域名保留原有 DNS 设置。",
+    "dns_split_linux": "systemd-resolved 运行时，将对 {domains} 的查询发送到 {servers}。",
+    "dns_split_unsupported": "当前环境不支持分流 DNS（{domains}），连接将失败。",
+    "dns_split_unknown": "无法确认是否支持 {domains} 的分流 DNS。连接可能失败。",
+    "dns_search": "将 {domains} 添加到 DNS 搜索列表。",
+    "dns_none": "不会更改 DNS。",
+    "routes_full": "AllowedIPs 包含所有 IPv4 和 IPv6 地址。",
+    "routes_family": "AllowedIPs 包含所有 {family} 地址。",
+    "routes_split": "配置的网络范围包括 {ranges}。",
+    "routes_both_attempted": "此系统会尝试同时设置 IPv4 和 IPv6 默认路由。与 AllowedIPs 范围外的地址通信可能失败。",
+    "routes_none": "已设置 Table=off，请手动添加路由。",
+    "routes_overlap": "{range} 与本地网络（{network}）重叠。这可能影响本地访问，因此自动连接将跳过此隧道。",
+    "routes_unknown": "无法检查这些路由是否与本地网络重叠。"
+  },
   "ping_health": {
     "title": "无响应时重新连接",
     "enable": "检查此隧道的响应",

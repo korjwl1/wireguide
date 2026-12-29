@@ -395,6 +395,25 @@
       "net_unknown_restricted": "이 Mac에서 위치 서비스가 제한됨 — Wi-Fi 이름을 알 수 없어 '아닌 경우' SSID 규칙이 보류됩니다"
     }
   },
+  "preview": {
+    "title": "연결하면 바뀌는 사항",
+    "loading": "저장된 설정을 확인하고 있습니다…",
+    "dns_global_mac": "모든 네트워크 서비스에서 {servers} 및 이미 연결된 다른 터널의 DNS 서버를 함께 사용합니다.",
+    "dns_global": "{servers} 및 이미 연결된 다른 터널의 DNS 서버를 함께 사용합니다.",
+    "dns_split": "{domains} 질의를 {servers}로 보냅니다. 다른 도메인은 기존 DNS 설정을 유지합니다.",
+    "dns_split_linux": "systemd-resolved가 실행 중이면 {domains} 질의를 {servers}로 보냅니다.",
+    "dns_split_unsupported": "이 환경에서는 도메인별 DNS({domains})를 지원하지 않아 연결에 실패합니다.",
+    "dns_split_unknown": "{domains}에 대한 도메인별 DNS 지원 여부를 확인하지 못했습니다. 연결에 실패할 수 있습니다.",
+    "dns_search": "DNS 검색 목록에 {domains} 항목을 추가합니다.",
+    "dns_none": "DNS를 변경하지 않습니다.",
+    "routes_full": "AllowedIPs에 모든 IPv4 및 IPv6 주소가 포함됩니다.",
+    "routes_family": "AllowedIPs에 모든 {family} 주소가 포함됩니다.",
+    "routes_split": "설정된 네트워크 범위에 {ranges} 항목이 포함됩니다.",
+    "routes_both_attempted": "이 운영체제는 IPv4와 IPv6의 기본 경로를 모두 설정하려고 시도합니다. AllowedIPs에 없는 주소로는 통신이 안 될 수 있습니다.",
+    "routes_none": "Table=off 설정으로 인해 경로를 직접 추가해야 합니다.",
+    "routes_overlap": "{range} 범위가 로컬 네트워크({network})와 겹칩니다. 로컬 통신에 영향을 줄 수 있어 자동 연결을 건너뜁니다.",
+    "routes_unknown": "설정된 경로가 로컬 네트워크와 겹치는지 확인하지 못했습니다."
+  },
   "ping_health": {
     "title": "응답이 없을 때 자동 재연결",
     "enable": "이 터널의 응답 확인",
