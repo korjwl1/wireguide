@@ -16,12 +16,14 @@ import (
 // No actual tunnel, routes or firewall state is touched by these tests.
 type pingRetryManager struct{ disconnects atomic.Int32 }
 
-func (*pingRetryManager) IsConnected() bool                       { return false }
-func (*pingRetryManager) ActiveTunnel() string                    { return "" }
-func (*pingRetryManager) Status() *tunnel.ConnectionStatus        { return nil }
-func (*pingRetryManager) AllStatuses() []*tunnel.ConnectionStatus { return nil }
-func (m *pingRetryManager) Disconnect() error                     { m.disconnects.Add(1); return nil }
-func (m *pingRetryManager) DisconnectTunnel(string) error         { return m.Disconnect() }
+func (*pingRetryManager) IsConnected() bool                         { return false }
+func (*pingRetryManager) ActiveTunnel() string                      { return "" }
+func (*pingRetryManager) StatusFor(string) *tunnel.ConnectionStatus { return nil }
+func (*pingRetryManager) AllStatuses() []*tunnel.ConnectionStatus   { return nil }
+func (m *pingRetryManager) Disconnect() error                       { m.disconnects.Add(1); return nil }
+func (m *pingRetryManager) DisconnectTunnel(string) error           { return m.Disconnect() }
+
+func (m *pingRetryManager) DisconnectTunnelIfCurrent(string, string) error { return m.Disconnect() }
 
 func TestSavedPingSettingsInvalidatePendingRetry(t *testing.T) {
 	for _, change := range []string{"disable", "targets", "rename", "delete"} {

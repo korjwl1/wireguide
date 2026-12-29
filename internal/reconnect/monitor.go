@@ -19,10 +19,11 @@ import (
 type TunnelManager interface {
 	IsConnected() bool
 	ActiveTunnel() string
-	Status() *domain.ConnectionStatus
+	StatusFor(name string) *domain.ConnectionStatus
 	AllStatuses() []*domain.ConnectionStatus
 	Disconnect() error
 	DisconnectTunnel(name string) error
+	DisconnectTunnelIfCurrent(name, epoch string) error
 }
 
 // Config holds reconnection parameters.
@@ -92,6 +93,9 @@ type retryState struct {
 	// nil for wake/network/handshake retries; ping retries retain the settings
 	// that caused them and expire when those settings change.
 	stillNeeded func() bool
+	// A handshake retry owns only the session that triggered it. Unlike a
+	// ping predicate, its guard expires after the first successful teardown.
+	handshake *handshakeRetry
 }
 
 // Monitor watches tunnel health and triggers reconnection.
@@ -139,6 +143,8 @@ type Monitor struct {
 	// exponential backoff in staleThresholdFor and is cleared when a
 	// handshake completes or the tunnel's retry is cancelled. Guarded by mu.
 	noHandshakeStreak map[string]int
+	// Per session, when the first unanswered transmission was observed.
+	firstTx map[string]transmission
 
 	// lastWake is when the sleep detector last reported a wake. The
 	// handshake check is skipped for wakeGrace afterwards and never counts
@@ -390,6 +396,7 @@ func (m *Monitor) CancelRetry() {
 		delete(m.retries, name)
 	}
 	clear(m.noHandshakeStreak)
+	clear(m.firstTx)
 }
 
 // CancelRetryFor aborts the in-flight reconnect attempt for a
@@ -399,6 +406,7 @@ func (m *Monitor) CancelRetryFor(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.noHandshakeStreak, name)
+	delete(m.firstTx, name)
 	if r, ok := m.retries[name]; ok {
 		if r.cancel != nil {
 			r.cancel()
@@ -442,111 +450,6 @@ func (m *Monitor) monitorLoop() {
 			m.checkHandshakes(m.clock())
 		}
 	}
-}
-
-// checkHandshakes is one health-check tick: it reconnects each connected
-// tunnel whose handshake is older than handshakeStaleThreshold, measured
-// from the later of the last handshake and the last wake. It is skipped
-// entirely within wakeGrace of a wake and while the machine is offline (no
-// primary interface): a handshake cannot succeed then, so its age says
-// nothing about the tunnel. A stale tunnel is only reconnected when no
-// retry for it, and no all-tunnels wake/network retry, is already running.
-//
-// When a healthCheckFilter is installed the pass runs even with the global
-// setting off, and each tunnel is checked only if the filter allows it
-// (per-tunnel override). The filter is called with no monitor lock held.
-func (m *Monitor) checkHandshakes(now time.Time) {
-	m.mu.Lock()
-	enabled := m.healthCheckEnabled
-	lastWake := m.lastWake
-	filter := m.healthCheckFilter
-	m.mu.Unlock()
-	if !enabled && filter == nil {
-		return
-	}
-	if !m.manager.IsConnected() {
-		return
-	}
-	if !lastWake.IsZero() && now.Sub(lastWake) < wakeGrace {
-		slog.Debug("health check skipped: within wake grace",
-			"since_wake", now.Sub(lastWake).Round(time.Second), "grace", wakeGrace)
-		return
-	}
-	if !m.online() {
-		slog.Debug("health check skipped: offline")
-		return
-	}
-	// Check EACH tunnel's handshake individually. If a specific
-	// tunnel is stale, disconnect and reconnect only THAT tunnel.
-	for _, status := range m.manager.AllStatuses() {
-		if status == nil || status.State != domain.StateConnected {
-			continue
-		}
-		tunnelName := status.TunnelName
-		neverHandshaked := status.LastHandshakeTime.IsZero()
-		ref := status.LastHandshakeTime
-		if neverHandshaked {
-			// No handshake yet. Only a tunnel that has sent traffic is
-			// treated as dead: handshake initiations count in TxBytes, so
-			// Tx > 0 without a handshake means they went unanswered. An
-			// idle tunnel (Tx == 0) is left alone.
-			// (If the WireGuardNT counters exclude handshake packets, such a
-			// tunnel stays at Tx == 0 and simply keeps the old behaviour.)
-			if status.TxBytes <= 0 || status.ConnectedAt.IsZero() {
-				continue
-			}
-			ref = status.ConnectedAt
-		}
-		if filter != nil && !filter(status.TunnelName, enabled) {
-			continue
-		}
-		// Time spent asleep is not evidence of a dead peer: measure from
-		// the wake when the reference time predates it.
-		if lastWake.After(ref) {
-			ref = lastWake
-		}
-		age := now.Sub(ref)
-		threshold := m.staleThresholdFor(tunnelName, neverHandshaked)
-		if age > threshold {
-			slog.Warn("handshake stale, triggering per-tunnel reconnect",
-				"tunnel", tunnelName,
-				"last_handshake_age", age.Round(time.Second),
-				"threshold", threshold,
-				"never_handshaked", neverHandshaked)
-			if m.startReconnectTunnel(tunnelName, true, nil) && neverHandshaked {
-				m.noteNoHandshakeReconnect(tunnelName)
-			}
-		}
-	}
-}
-
-// maxNoHandshakeBackoff caps the threshold doubling for tunnels whose peer
-// never answers (180 s << 4 = 48 min between attempts).
-const maxNoHandshakeBackoff = 4
-
-// staleThresholdFor returns the staleness threshold for a tunnel. A tunnel
-// that has never completed a handshake since its last health-check reconnect
-// (peer down, endpoint changed) is retried with exponential backoff: each
-// such reconnect "succeeds" (resetting ConnectedAt) without proving the peer
-// is reachable. Any completed handshake resets the streak.
-func (m *Monitor) staleThresholdFor(name string, neverHandshaked bool) time.Duration {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !neverHandshaked {
-		delete(m.noHandshakeStreak, name)
-		return handshakeStaleThreshold
-	}
-	n := min(m.noHandshakeStreak[name], maxNoHandshakeBackoff)
-	return handshakeStaleThreshold << n
-}
-
-func (m *Monitor) noteNoHandshakeReconnect(name string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.noHandshakeStreak == nil {
-		m.noHandshakeStreak = make(map[string]int)
-	}
-	m.noHandshakeStreak[name]++
 }
 
 func (m *Monitor) triggerReconnect() {
@@ -601,6 +504,10 @@ func (m *Monitor) cancelInvalidRetry(name string, entry *retryState) bool {
 }
 
 func (m *Monitor) startReconnectTunnel(tunnelName string, onlyIfIdle bool, stillNeeded func() bool) bool {
+	return m.startRetry(tunnelName, onlyIfIdle, &retryState{stillNeeded: stillNeeded})
+}
+
+func (m *Monitor) startRetry(tunnelName string, onlyIfIdle bool, entry *retryState) bool {
 	m.mu.Lock()
 	if !m.running || (onlyIfIdle && (m.retries[tunnelName] != nil || m.retries[""] != nil)) {
 		m.mu.Unlock()
@@ -626,11 +533,8 @@ func (m *Monitor) startReconnectTunnel(tunnelName string, onlyIfIdle bool, still
 	// Create new context + retry slot under the lock so two concurrent
 	// triggers for the same key can't both spawn goroutines.
 	ctx, cancel := context.WithCancel(context.Background())
-	entry := &retryState{
-		cancel:      cancel,
-		done:        make(chan struct{}),
-		stillNeeded: stillNeeded,
-	}
+	entry.cancel = cancel
+	entry.done = make(chan struct{})
 	m.retries[tunnelName] = entry
 	stopCh := m.stopCh
 	m.wg.Add(1)
@@ -731,6 +635,14 @@ func (m *Monitor) reconnectWithBackoff(ctx context.Context, tunnelName string, e
 	defer resumeFirewall()
 
 	legacyTornDown := false
+	// Once this retry has disconnected its session, finish bringing it
+	// back even if checks are disabled or the first reconnect fails.
+	handshake := entry.handshake
+	stopObsolete := func() {
+		resumeFirewall()
+		m.clearRetryIfCurrent(tunnelName, entry)
+		m.notifyStatus(m.GetState())
+	}
 	for {
 		m.mu.Lock()
 		if !m.running {
@@ -799,6 +711,11 @@ func (m *Monitor) reconnectWithBackoff(ctx context.Context, tunnelName string, e
 			}
 		}
 
+		if handshake != nil && !m.handshakeStillStale(tunnelName, handshake) {
+			stopObsolete()
+			return
+		}
+
 		// All-tunnels trigger with nothing up: only the desired-state
 		// fallback starts this (issue #44 — helper restarted, tunnels
 		// wanted but down). There is no old tunnel to tear down, and
@@ -837,13 +754,27 @@ func (m *Monitor) reconnectWithBackoff(ctx context.Context, tunnelName string, e
 		// loop forever with no recovery.
 		var disconnectErr error
 		switch {
-		case tunnelName != "":
+		case handshake != nil:
+			// Suspension may have waited for a concurrent helper operation.
+			if firewallWasSuspended && !m.handshakeStillStale(tunnelName, handshake) {
+				stopObsolete()
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			disconnectErr = m.manager.DisconnectTunnelIfCurrent(tunnelName, handshake.epoch)
+		case tunnelName != "" && entry.handshake == nil:
 			disconnectErr = m.manager.DisconnectTunnel(tunnelName)
-		case !nothingUp && !legacyTornDown:
+		case tunnelName == "" && !nothingUp && !legacyTornDown:
 			disconnectErr = m.disconnectAll()
 		}
 		var te *domain.TunnelError
 		if errors.As(disconnectErr, &te) && te.Kind == domain.ErrNotConnected {
+			if handshake != nil {
+				stopObsolete()
+				return
+			}
 			disconnectErr = nil
 		}
 		if disconnectErr != nil {
@@ -856,6 +787,16 @@ func (m *Monitor) reconnectWithBackoff(ctx context.Context, tunnelName string, e
 
 		if tunnelName == "" {
 			legacyTornDown = true
+		}
+		if handshake != nil {
+			if handshake.lastHandshake.IsZero() {
+				m.mu.Lock()
+				if m.retries[tunnelName] == entry {
+					m.noteNoHandshakeReconnect(tunnelName)
+				}
+				m.mu.Unlock()
+			}
+			handshake = nil
 		}
 
 		// One more cancellation check before the actual reconnect — manager

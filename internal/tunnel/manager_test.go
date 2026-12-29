@@ -1091,3 +1091,30 @@ func TestDisconnectAll_IncludesConnecting(t *testing.T) {
 		t.Fatal("vpn1 should be disconnected after DisconnectAll")
 	}
 }
+
+func TestDisconnectTunnelIfCurrentDoesNotFollowReplacement(t *testing.T) {
+	mgr := newTestManagerWithDir(&mockNetworkManager{}, succeedingFactory(), t.TempDir())
+	const name = "vpn1"
+	connect := func() string {
+		t.Helper()
+		if err := mgr.Connect(testConfig(name)); err != nil {
+			t.Fatal(err)
+		}
+		mgr.mu.Lock()
+		defer mgr.mu.Unlock()
+		return mgr.tunnels[name].counterEpoch
+	}
+	first := connect()
+	if err := mgr.DisconnectTunnelIfCurrent(name, first); err != nil {
+		t.Fatal(err)
+	}
+	second := connect()
+	defer mgr.DisconnectAll()
+	if first == "" || first == second {
+		t.Fatal("expected distinct session epochs")
+	}
+	assertTunnelError(t, mgr.DisconnectTunnelIfCurrent(name, first), ErrNotConnected)
+	if !mgr.IsTunnelConnected(name) {
+		t.Fatal("a delayed retry disconnected the new session")
+	}
+}

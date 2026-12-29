@@ -20,7 +20,7 @@ func (s *TunnelService) GetTunnelHealthCheck(name string) (string, error) {
 // SetTunnelHealthCheck persists the tunnel's health-check override in its
 // .meta.json sidecar. "inherit" is stored as the absent field, so a tunnel
 // that never overrode the setting keeps a byte-identical sidecar. The helper
-// reads the sidecar on each health-check tick, so a change applies without
+// checks the sidecar before a stale retry, so a change applies without
 // reconnecting.
 func (s *TunnelService) SetTunnelHealthCheck(name, value string) error {
 	switch value {

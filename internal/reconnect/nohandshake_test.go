@@ -68,6 +68,7 @@ func TestNoHandshake_RetriedAfterThresholdThenBacksOff(t *testing.T) {
 	clk := &fakeClock{t: t0}
 	mon, mgr := neverHandshakedMonitor(t, rec, clk, t0, 148)
 
+	mon.checkHandshakes(t0) // first observed transmission
 	mon.checkHandshakes(t0.Add(handshakeStaleThreshold - time.Second))
 	time.Sleep(50 * time.Millisecond)
 	if rec.count() != 0 {
@@ -84,6 +85,7 @@ func TestNoHandshake_RetriedAfterThresholdThenBacksOff(t *testing.T) {
 
 	// The reconnect resets ConnectedAt; the next threshold is doubled.
 	mgr.setStatus(&tunnel.ConnectionStatus{TunnelName: "t1", State: domain.StateConnected, ConnectedAt: now, TxBytes: 148})
+	mon.checkHandshakes(now) // new session starts transmitting
 	mon.checkHandshakes(now.Add(handshakeStaleThreshold + time.Second))
 	time.Sleep(50 * time.Millisecond)
 	if rec.count() != 1 {
@@ -142,6 +144,7 @@ func TestNoHandshake_WakeGraceStillApplies(t *testing.T) {
 	t0 := time.Unix(10_000_000, 0)
 	clk := &fakeClock{t: t0}
 	mon, _ := neverHandshakedMonitor(t, rec, clk, t0.Add(-time.Hour), 148)
+	mon.checkHandshakes(t0.Add(-time.Hour)) // traffic before sleep
 	clk.Set(t0)
 	mon.noteWake()
 

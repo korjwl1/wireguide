@@ -500,6 +500,17 @@ func (m *Manager) Disconnect() error {
 // IS the state at return. We only return ErrNotConnected when the
 // tunnel was never observed connected during this call.
 func (m *Manager) DisconnectTunnel(name string) error {
+	return m.disconnectTunnel(name, nil)
+}
+
+// DisconnectTunnelIfCurrent claims the observed session under the same lock
+// as the transition to disconnecting. A stale health check must never cancel
+// a new Connect with the same name or follow it through a transition.
+func (m *Manager) DisconnectTunnelIfCurrent(name, epoch string) error {
+	return m.disconnectTunnel(name, &epoch)
+}
+
+func (m *Manager) disconnectTunnel(name string, epoch *string) error {
 	// --- Phase 1: wait for any in-flight transition on THIS tunnel to settle ---
 	deadline := time.Now().Add(10 * time.Second)
 	observedTransitioning := false
@@ -516,6 +527,10 @@ func (m *Manager) DisconnectTunnel(name string) error {
 				return nil
 			}
 			return newTunnelError(ErrNotConnected, fmt.Sprintf("tunnel %q is not connected", name), nil)
+		}
+		if epoch != nil && (entry.state != domain.StateConnected || entry.counterEpoch != *epoch) {
+			m.mu.Unlock()
+			return newTunnelError(ErrNotConnected, "observed session is no longer connected", nil)
 		}
 		if entry.state != domain.StateConnecting && entry.state != stateDisconnecting {
 			break // lock still held, state is stable

@@ -136,7 +136,7 @@ func (h *Helper) pingRetryGuard(name string, triggered healthcheck.Config) func(
 
 // handshakeHealthCheckFor applies a tunnel's handshake health-check override
 // (the "health_check" field of its .meta.json sidecar) to the global setting.
-// The sidecar is read on every monitor pass, like ping health, so a change
+// The sidecar is read for stale candidates and before teardown. A change
 // applies without reconnecting. Read failures follow the global setting.
 func (h *Helper) handshakeHealthCheckFor(name string, global bool) bool {
 	if h.userTunnelStore == nil {

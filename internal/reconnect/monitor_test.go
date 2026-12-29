@@ -57,6 +57,19 @@ func (m *mockManager) AllStatuses() []*tunnel.ConnectionStatus {
 	return nil
 }
 
+func (m *mockManager) StatusFor(name string) *tunnel.ConnectionStatus {
+	for _, status := range m.AllStatuses() {
+		if status != nil && status.TunnelName == name {
+			return status
+		}
+	}
+	return nil
+}
+
+func (m *mockManager) DisconnectTunnelIfCurrent(name, epoch string) error {
+	return m.DisconnectTunnel(name)
+}
+
 func (m *mockManager) Disconnect() error {
 	m.mu.Lock()
 	fn := m.disconnectFn
