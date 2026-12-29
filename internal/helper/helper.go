@@ -59,6 +59,7 @@ func startupGraceFor(activated bool) time.Duration {
 
 // Helper holds the helper process state.
 type Helper struct {
+	ddnsJobs     chan []ddnsSession
 	server       *ipc.Server
 	activated    bool
 	guiSeen      atomic.Bool
@@ -296,6 +297,7 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	manager.SetEndpointProtector(fw)
 
 	h := &Helper{
+		ddnsJobs:        make(chan []ddnsSession, 1),
 		activated:       activated,
 		guiSeenCh:       make(chan struct{}),
 		server:          ipc.NewServer(listener, ownerUID).WithOwnerSID(ownerSID),
@@ -422,6 +424,7 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	// helper background task.
 	h.goSafe("latencyLoop", h.latencyLoop)
 	h.goSafe("pingHealthLoop", h.pingHealthLoop)
+	h.goSafe("ddnsLoop", h.ddnsLoop)
 	h.goSafe("dnsReconcileLoop", h.dnsReconcileLoop)
 
 	// Start Wi-Fi SSID monitor. On change we broadcast the event for

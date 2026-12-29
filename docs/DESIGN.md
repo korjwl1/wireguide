@@ -282,6 +282,40 @@ netMgr.AddRoutes(ifaceName, allowedIPs, ...)          // installs 0.0.0.0/1
 
 This is the same approach wg-quick uses (`wg show <iface> endpoints` before `route add`).
 
+### Refreshing peer addresses while connected (#78)
+
+A profile with hostname endpoints can opt in through `dynamic_dns` in its
+local metadata. The helper picks up changes during the existing health
+settings scan. An independent worker checks those names roughly once a
+minute, even when handshake and ping checks are off. It uses the system
+resolver and the current DNS policy. It never changes a DNS record or
+switches to an external resolver. Failed lookups back off up to eight
+minutes. An outage that also cuts off DNS may still require normal recovery.
+
+A change needs two matching answers at least 15 seconds apart. WireGuide
+keeps the current IP if it appears anywhere in the answers and prefers the
+current address family otherwise. Each platform checks the forwarding path
+before committing. The standard UDP bind in [wireguard-go b3bc704ef0ee](https://github.com/WireGuard/wireguard-go/blob/b3bc704ef0ee21a36298601a9e1e5ff90377ac52/conn/bind_std.go#L366-L375)
+can truncate an IPv6 destination when reusing an IPv4 buffer. On this bind
+(including the Windows fallback), in-place updates stay in the same address
+family. A new connection resolves the hostname again. The kernel backends
+and Windows registered I/O can switch families with a usable route.
+
+After a successful change WireGuide waits four minutes before checking
+that peer again. A burst of changes across peers grants one grace period
+per health check. A successful ping or handshake renews the corresponding
+grace period for the next change. The helper checks the session, opt-in
+and live endpoints again before writing. A peer that has roamed to another
+address keeps its live endpoint. A reconnect invalidates outstanding work.
+
+For full tunnels, the network manager stages the new endpoint route first.
+The helper updates the affected interface's firewall rules with protection
+active and sends an endpoint-only update for the existing peer. A failed
+write restores the previous permit and retires only newly staged routes.
+After success, shared routes remain until their last user moves. The
+original hostname, port, other peers, interface and transfer counters are
+preserved. Handshake and ping checks give the new address time to respond.
+
 ## Network Management (macOS)
 
 ### DNS

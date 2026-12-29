@@ -104,6 +104,8 @@
     "dns_chip_global_hint": "この設定は、接続中にトンネルの DNS サーバーでシステム DNS を置き換えるよう要求するため、すべての名前解決がトンネルの DNS に送られます。",
     "dns_chip_split_hint": "この設定は、指定したドメインだけをトンネルの DNS サーバーに送り、それ以外はシステム DNS が応答するよう要求します。macOS と systemd-resolved を使用する Linux で対応しており、Windows では接続に失敗します。",
     "dns_chip_search_hint": "この設定は検索ドメインのみを指定し、DNS サーバーは指定しません。システムの DNS サーバーを維持したまま、接続中はシステムの検索ドメインを変更するよう要求します。検索ドメインは macOS と Linux で適用され、Windows では無視されます。",
+    "dynamic_dns": "ピアのアドレスを自動更新（DDNS）",
+    "dynamic_dns_hint": "接続中は約1分ごとにピアのホスト名を照会します。新しいIPアドレスを2回確認すると、トンネルを再起動せずに該当するピアのアドレスだけを更新します。",
     "health_check_override": "ハンドシェイクのヘルスチェック",
     "health_check_inherit": "設定に従う",
     "health_check_on": "オン",

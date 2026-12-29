@@ -104,6 +104,8 @@
     "dns_chip_global_hint": "이 설정은 연결된 동안 터널의 DNS 서버가 시스템 DNS를 대체하도록 요청하므로 모든 이름 조회가 터널 DNS로 전달됩니다.",
     "dns_chip_split_hint": "이 설정은 지정한 도메인만 터널의 DNS 서버로 보내고 나머지는 시스템 DNS가 응답하도록 요청합니다. macOS와 systemd-resolved를 사용하는 Linux에서 지원하며, Windows에서는 연결이 실패합니다.",
     "dns_chip_search_hint": "이 설정은 검색 도메인만 지정하고 DNS 서버는 지정하지 않습니다. 시스템 DNS 서버는 유지하고 연결 중에는 시스템 검색 도메인을 변경하도록 요청합니다. 검색 도메인은 macOS와 Linux에서 적용되며 Windows에서는 무시됩니다.",
+    "dynamic_dns": "피어 주소 자동 갱신 (DDNS)",
+    "dynamic_dns_hint": "연결 중에 약 1분마다 피어의 호스트 이름을 조회합니다. 새 IP가 두 번 확인되면 터널을 재시작하지 않고 해당 피어의 주소만 바꿉니다.",
     "health_check_override": "핸드셰이크 상태 점검",
     "health_check_inherit": "설정 따르기",
     "health_check_on": "켜기",

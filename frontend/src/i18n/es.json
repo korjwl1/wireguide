@@ -104,6 +104,8 @@
     "dns_chip_global_hint": "Esta configuración pide que los servidores DNS del túnel sustituyan al DNS del sistema mientras está conectado, de modo que todas las resoluciones de nombres se envían a ellos.",
     "dns_chip_split_hint": "Esta configuración pide que solo estos dominios se envíen a los servidores DNS del túnel, mientras el DNS del sistema responde a todo lo demás. Compatible con macOS y con Linux con systemd-resolved; en Windows, la conexión falla.",
     "dns_chip_search_hint": "Esta configuración define dominios de búsqueda, pero ningún servidor DNS. Pide que se mantengan los servidores DNS del sistema y que cambien los dominios de búsqueda del sistema mientras está conectado. Los dominios de búsqueda se aplican en macOS y Linux; Windows los ignora.",
+    "dynamic_dns": "Actualizar direcciones de pares (DDNS)",
+    "dynamic_dns_hint": "Durante la conexión, consulta los nombres de los pares aproximadamente cada minuto. Si se confirma dos veces una IP nueva, actualiza solo ese par sin reiniciar el túnel.",
     "health_check_override": "Comprobación de estado del handshake",
     "health_check_inherit": "Usar Ajustes",
     "health_check_on": "Activada",

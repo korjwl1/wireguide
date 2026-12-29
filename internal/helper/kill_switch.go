@@ -40,8 +40,8 @@ func (h *Helper) reconcileKillSwitch(force bool, now time.Time) error {
 	cfgs := h.copyActiveCfgs()
 	h.mu.Unlock()
 	type permit struct {
-		Name, Interface string
-		Addresses       []string
+		Name, Interface      string
+		Addresses, Endpoints []string
 	}
 	var permits []permit
 	if wanted {
@@ -53,20 +53,14 @@ func (h *Helper) reconcileKillSwitch(force bool, now time.Time) error {
 			if cfg := cfgs[st.TunnelName]; cfg != nil {
 				addresses = cfg.Interface.Address
 			}
-			permits = append(permits, permit{st.TunnelName, st.InterfaceName, addresses})
+			permits = append(permits, permit{st.TunnelName, st.InterfaceName, addresses, h.manager.ResolvedEndpointsFor(st.TunnelName)})
 		}
 	}
 	sort.Slice(permits, func(i, j int) bool { return permits[i].Name < permits[j].Name })
-	var endpoints []string
-	if wanted {
-		endpoints = h.manager.ResolvedEndpoints()
-		sort.Strings(endpoints)
-	}
 	encoded, _ := json.Marshal(struct {
-		Wanted    bool
-		Permits   []permit
-		Endpoints []string
-	}{wanted, permits, endpoints})
+		Wanted  bool
+		Permits []permit
+	}{wanted, permits})
 	signature := string(encoded)
 	if signature != h.ksPending {
 		h.ksPending = signature

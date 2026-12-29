@@ -167,11 +167,23 @@ func (m *WindowsManager) addFullTunnelRoutes(ifaceName string, endpoints []strin
 	// addFullTunnelRoutes holds the only writer; the table can only
 	// be larger at Verify time than at Add time.
 	gwIPv6 := net.ParseIP(origGw6)
+	// Keep cleanup coordinates even if a later add or verification fails.
+	// A pre-existing route may satisfy verification, but DDNS and teardown
+	// may retire only rows this manager actually installed.
+	m.bypassPhysLuidV4 = physLuidV4
+	m.bypassPhysLuidV6 = physLuidV6
+	m.bypassPhysIfIdxV4 = physIfIdxV4
+	m.origGateway = origGw
+	m.origGatewayV6 = origGw6
+	m.origIfIdx6 = origIfIdx6
 	wantKeys := make([]routeKey, 0, len(v4Endpoints)+len(v6Endpoints))
 	for _, ip := range v4Endpoints {
 		err := AddIpForwardRoute(physLuidV4, physIfIdxV4, ip, 32, gwIPv4, 1)
 		if err != nil && !errors.Is(err, ErrRouteAlreadyExists) {
 			return fmt.Errorf("installing IPv4 endpoint bypass %s via %s: %w", ip, origGw, err)
+		}
+		if err == nil {
+			m.bypassEndpoints = append(m.bypassEndpoints, ip.String())
 		}
 		wantKeys = append(wantKeys, routeKey{ifaceLuid: physLuidV4, dest: ip, prefixLen: 32})
 	}
@@ -180,21 +192,15 @@ func (m *WindowsManager) addFullTunnelRoutes(ifaceName string, endpoints []strin
 		if err != nil && !errors.Is(err, ErrRouteAlreadyExists) {
 			return fmt.Errorf("installing IPv6 endpoint bypass %s via %s: %w", ip, origGw6, err)
 		}
+		if err == nil {
+			m.bypassEndpoints = append(m.bypassEndpoints, ip.String())
+		}
 		wantKeys = append(wantKeys, routeKey{ifaceLuid: physLuidV6, dest: ip, prefixLen: 128})
 	}
 	if missing := VerifyIpForwardRoutes(wantKeys); len(missing) > 0 {
 		return fmt.Errorf("installing endpoint bypass: %d route(s) reported success but not visible in table (first missing: %s/%d via LUID %d)",
 			len(missing), missing[0].dest, missing[0].prefixLen, missing[0].ifaceLuid)
 	}
-
-	// Persist the bypass list so disconnect can target the same rows.
-	m.bypassEndpoints = endpoints
-	m.bypassPhysLuidV4 = physLuidV4
-	m.bypassPhysLuidV6 = physLuidV6
-	m.bypassPhysIfIdxV4 = physIfIdxV4
-	m.origGateway = origGw
-	m.origGatewayV6 = origGw6
-	m.origIfIdx6 = origIfIdx6
 
 	// PHASE 3: IPv4 /1 split-route trick (0.0.0.0/1 + 128.0.0.0/1).
 	// More specific than the user's existing 0.0.0.0/0 default route, so

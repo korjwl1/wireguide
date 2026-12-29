@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/korjwl1/wireguide/internal/domain"
+	"github.com/korjwl1/wireguide/internal/healthcheck"
 )
 
 // TunnelManager is the subset of tunnel.Manager that the reconnect monitor
@@ -149,7 +150,8 @@ type Monitor struct {
 	// handshake completes or the tunnel's retry is cancelled. Guarded by mu.
 	noHandshakeStreak map[string]int
 	// Per session, when the first unanswered transmission was observed.
-	firstTx map[string]transmission
+	firstTx       map[string]transmission
+	endpointGrace map[string]healthcheck.EndpointGrace
 
 	// lastWake is when the sleep detector last reported a wake. The
 	// handshake check is skipped for wakeGrace afterwards and never counts
@@ -410,6 +412,7 @@ func (m *Monitor) CancelRetry() {
 	}
 	clear(m.noHandshakeStreak)
 	clear(m.firstTx)
+	clear(m.endpointGrace)
 }
 
 // CancelRetryFor aborts the in-flight reconnect attempt for a
@@ -420,6 +423,7 @@ func (m *Monitor) CancelRetryFor(name string) {
 	defer m.mu.Unlock()
 	delete(m.noHandshakeStreak, name)
 	delete(m.firstTx, name)
+	delete(m.endpointGrace, name)
 	if r, ok := m.retries[name]; ok {
 		if r.cancel != nil {
 			r.cancel()

@@ -42,6 +42,7 @@ func (k BackendKind) Supported() bool {
 // engines and for builds without a kernel backend. Callers go through Engine
 // so manager, status, and network code stay backend-agnostic.
 type kernelBackend interface {
+	endpointDevice
 	Start() error
 	Close() error
 	Status(tunnelName string, connectedAt time.Time) (*ConnectionStatus, error)

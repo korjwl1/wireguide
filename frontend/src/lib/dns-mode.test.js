@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseDnsEntries, dnsChip, tryVia, tryFailure, trySummary, diagNoteKey, domainLabel, domainState, domainBadgeKey, resolveHint, splitSummary,
+  hasHostnameEndpoint, parseDnsEntries, dnsChip, tryVia, tryFailure, trySummary, diagNoteKey, domainLabel, domainState, domainBadgeKey, resolveHint, splitSummary,
 } from './dns-mode.js';
 
 // Echoes key + params so the tests check which i18n key was chosen.
@@ -86,4 +86,14 @@ test('resolveHint', () => {
   assert.equal(resolveHint(['corp.example', 'x']), 'nas.corp.example');
   assert.equal(resolveHint([]), '');
   assert.equal(resolveHint(undefined), '');
+});
+
+test('DDNS is offered for any hostname peer, including a secondary or local name', () => {
+  const peers = [{}, { endpoint: '192.0.2.1:51820' }, { endpoint: '[2001:db8::1]:1234' }];
+  assert.equal(hasHostnameEndpoint(), false);
+  assert.equal(hasHostnameEndpoint([]), false);
+  assert.equal(hasHostnameEndpoint([...peers, { endpoint: '[fe80::1%en0]:51820' }]), false);
+  assert.equal(hasHostnameEndpoint([...peers, { endpoint: 'home.example:51820' }]), true);
+  assert.equal(hasHostnameEndpoint([{ endpoint: 'office:123' }]), true);
+  assert.equal(hasHostnameEndpoint([{ endpoint: 'missingport' }, { endpoint: ':51820' }]), false);
 });

@@ -6,6 +6,7 @@ All notable changes to WireGuide will be documented in this file.
 
 ### Added
 - **Watch folder (#60)** - import and update profiles from a sync folder. Updates wait for disconnect, including pending reconnects. Deleting a tunnel suppresses the last observed file version until the source changes.
+- **Dynamic peer addresses (#78)** - enable periodic DNS checks in tunnel details to update a peer's IP without reconnecting the tunnel or editing the saved profile.
 - **Per-tunnel health checks (#102)** - follow the global handshake check or turn it on or off for an individual tunnel.
 - **Connection preview (#103)** - check DNS settings, address ranges and potential LAN overlaps before connecting.
 

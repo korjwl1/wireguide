@@ -774,7 +774,10 @@ func TestActiveStateKernelIfindexRoundTrip(t *testing.T) {
 }
 
 // fakeOwnedKernel is a kernelBackend backed by a real kernelLinkHandle.
-type fakeOwnedKernel struct{ *kernelLinkHandle }
+type fakeOwnedKernel struct {
+	*kernelLinkHandle
+	endpointDevice
+}
 
 func (fakeOwnedKernel) Start() error   { return nil }
 func (k fakeOwnedKernel) Close() error { return k.releaseKernelLink() }
@@ -830,7 +833,7 @@ func kernelTestManager(t *testing.T, dir string, f *fakeLinkBackend, nm *statePr
 		if err != nil {
 			return nil, err
 		}
-		return &Engine{kernel: fakeOwnedKernel{h}, ifaceName: testIface}, nil
+		return &Engine{kernel: fakeOwnedKernel{kernelLinkHandle: h}, ifaceName: testIface}, nil
 	}
 	nm.dataDir = dir
 	return &Manager{

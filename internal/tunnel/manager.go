@@ -24,14 +24,17 @@ import (
 // manager. Each entry has its own state machine, engine, config, connected
 // timestamp, and per-tunnel NetworkManager instance.
 type tunnelEntry struct {
-	state         domain.State
-	engine        *Engine
-	cfg           *domain.WireGuardConfig
-	counterEpoch  string
-	connectedAt   time.Time
-	netMgr        network.NetworkManager // per-tunnel network state (routes, DNS, monitor)
-	connectCancel context.CancelFunc
-	connectDone   <-chan struct{}
+	endpointMu        sync.Mutex // keep a watchdog sample and its route check together
+	state             domain.State
+	engine            *Engine
+	cfg               *domain.WireGuardConfig
+	counterEpoch      string
+	connectedAt       time.Time
+	netMgr            network.NetworkManager // per-tunnel network state (routes, DNS, monitor)
+	connectCancel     context.CancelFunc
+	connectDone       <-chan struct{}
+	endpointDone      chan struct{} // serializes a live endpoint change with teardown
+	protectionPending bool          // retry narrowing a staged endpoint loop guard
 
 	// watchdogCancel stops the endpoint-route watchdog, when the platform
 	// supplies a forwarding-decision checker (macOS).
@@ -451,6 +454,8 @@ func (m *Manager) ConnectWithContext(ctx context.Context, cfg *domain.WireGuardC
 		entry.watchdogCancel = cancel
 		tunnelName := name
 		go loopWatchdogPoll(watchdogCtx, 5*time.Second, func() (string, error) {
+			entry.endpointMu.Lock()
+			defer entry.endpointMu.Unlock()
 			endpoints, err := engine.CurrentEndpointIPs()
 			if err != nil {
 				return "", err
@@ -532,7 +537,7 @@ func (m *Manager) disconnectTunnel(name string, epoch *string) error {
 			m.mu.Unlock()
 			return newTunnelError(ErrNotConnected, "observed session is no longer connected", nil)
 		}
-		if entry.state != domain.StateConnecting && entry.state != stateDisconnecting {
+		if entry.endpointDone == nil && entry.state != domain.StateConnecting && entry.state != stateDisconnecting {
 			break // lock still held, state is stable
 		}
 		observedTransitioning = true
@@ -542,6 +547,9 @@ func (m *Manager) disconnectTunnel(name string, epoch *string) error {
 			entry.connectCancel()
 		}
 		done := entry.connectDone
+		if entry.endpointDone != nil {
+			done = entry.endpointDone
+		}
 		m.mu.Unlock()
 		if time.Now().After(deadline) {
 			return newTunnelError(ErrTimeout, fmt.Sprintf("disconnect timeout for tunnel %q: transition in progress", name), nil)

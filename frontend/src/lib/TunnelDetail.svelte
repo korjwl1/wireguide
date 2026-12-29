@@ -7,10 +7,11 @@
   import { errText } from './errors.js';
   import { createFieldWriter } from './field-writer.js';
   import { createEventDispatcher, tick, onDestroy } from 'svelte';
+  import DynamicDNS from './DynamicDNS.svelte';
   import HealthCheckOverride from './HealthCheckOverride.svelte';
   import AutomationEditor from './AutomationEditor.svelte';
   import PingHealthSettings from './PingHealthSettings.svelte';
-  import { parseDnsEntries, dnsChip } from './dns-mode.js';
+  import { parseDnsEntries, dnsChip, hasHostnameEndpoint } from './dns-mode.js';
   import { automationVerdicts } from '../stores/automation.js';
   import { verdictText, verdictTone } from './automationLine.js';
   import { connectPreview, previewInputs } from './connect-preview.js';
@@ -667,6 +668,8 @@
     {#key $selectedTunnel.name}
       <PingHealthSettings {TunnelService} tunnelName={$selectedTunnel.name} />
       <HealthCheckOverride {TunnelService} tunnelName={$selectedTunnel.name} />
+      <DynamicDNS {TunnelService} tunnelName={$selectedTunnel.name}
+        available={hasHostnameEndpoint(detail?.peers)} />
     {/key}
 
     <!-- SECONDARY ACTIONS: 4-up icon button grid -->

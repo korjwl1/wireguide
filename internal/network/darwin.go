@@ -38,7 +38,7 @@ type DarwinManager struct {
 	dnsCheckpointSaved   uint64
 
 	// Endpoint bypass route state — tracked for cleanup.
-	bypassEndpoints []string // IPs we added host routes for
+	bypassEndpoints []darwinBypass
 
 	// Reapply context — stashed during Connect so the route monitor can
 	// re-run bypass/DNS/MTU on network changes without needing a config reference.
@@ -170,24 +170,12 @@ func (m *DarwinManager) Cleanup(ifaceName string) error {
 	}
 	// RestoreDNS removes the split-DNS keys first, even when dnsActive is false.
 	dnsErr := m.RestoreDNS(ifaceName)
-	// Defensive: remove any remaining routes via this interface
+	// Wait for any route repair before removing the recorded bypasses.
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
 	m.deleteInterfaceRoutes(ifaceName, "inet")
 	m.deleteInterfaceRoutes(ifaceName, "inet6")
-
-	m.mu.Lock()
-	bypass := m.bypassEndpoints
-	m.bypassEndpoints = nil
-	m.mu.Unlock()
-
-	for _, ip := range bypass {
-		family := "-inet"
-		if strings.Contains(ip, ":") {
-			family = "-inet6"
-		}
-		if err := run("route", "-q", "-n", "delete", family, ip); err != nil {
-			slog.Debug("bypass route delete failed (may already be gone)", "ip", ip, "error", err)
-		}
-	}
+	_ = m.removeBypasses(nil)
 	return dnsErr
 }
 

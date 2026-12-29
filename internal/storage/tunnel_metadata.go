@@ -17,6 +17,7 @@ import (
 // format is shared with other clients (wg-quick, official apps) and embedding
 // app-specific fields as comments would be lost on round-trip through them.
 type TunnelMeta struct {
+	DynamicDNS         bool                `json:"dynamic_dns,omitempty"`
 	PingHealth         *healthcheck.Config `json:"ping_health,omitempty"`
 	Notes              string              `json:"notes,omitempty"`
 	LatencyProbeTarget string              `json:"latency_probe_target,omitempty"`

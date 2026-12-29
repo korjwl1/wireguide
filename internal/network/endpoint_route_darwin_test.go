@@ -150,7 +150,7 @@ func TestReapplyRepairsEndpointRouteWithUnchangedGateway(t *testing.T) {
 			return nil
 		}
 		m := &DarwinManager{lastIface: "lo0", lastEndpoints: []string{"203.0.113.7"},
-			bypassEndpoints: []string{"203.0.113.7"}, lastHasV4Default: true, lastGatewayV4: "192.0.2.1",
+			bypassEndpoints: []darwinBypass{{ip: "203.0.113.7"}}, lastHasV4Default: true, lastGatewayV4: "192.0.2.1",
 			endpointTrafficGuard: func(value bool) { allowed = value }}
 		m.reapply()
 		if len(calls) != 2 || current.blocksTraffic() || !allowed {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/korjwl1/wireguide/internal/domain"
+	"github.com/korjwl1/wireguide/internal/healthcheck"
 )
 
 type transmission struct {
@@ -33,8 +34,8 @@ func (m *Monitor) transmissionStart(s *domain.ConnectionStatus, now time.Time) t
 }
 
 type handshakeRetry struct {
-	epoch                            string
-	connectedAt, lastHandshake, wake time.Time
+	epoch                                             string
+	connectedAt, lastHandshake, wake, endpointChanged time.Time
 }
 
 // Re-read only this tunnel after the delay. A later handshake, a new
@@ -46,7 +47,7 @@ func (m *Monitor) handshakeStillStale(name string, retry *handshakeRetry) bool {
 	s := m.manager.StatusFor(name)
 	if s == nil || s.State != domain.StateConnected || s.TunnelName != name ||
 		s.CounterEpoch != retry.epoch || !s.ConnectedAt.Equal(retry.connectedAt) ||
-		!s.LastHandshakeTime.Equal(retry.lastHandshake) ||
+		!s.LastHandshakeTime.Equal(retry.lastHandshake) || !s.EndpointChangedAt.Equal(retry.endpointChanged) ||
 		(s.LastHandshakeTime.IsZero() && s.TxBytes <= 0) {
 		return false
 	}
@@ -63,6 +64,18 @@ func (m *Monitor) checkEnabledFor(name string) bool {
 		return filter(name, global)
 	}
 	return global
+}
+
+func (m *Monitor) endpointGraceStart(s *domain.ConnectionStatus) time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.endpointGrace == nil {
+		m.endpointGrace = make(map[string]healthcheck.EndpointGrace)
+	}
+	grace := m.endpointGrace[s.TunnelName]
+	start := grace.Start(s, s.LastHandshakeTime)
+	m.endpointGrace[s.TunnelName] = grace
+	return start
 }
 
 // checkHandshakes runs on the existing health tick. Delay reading a tunnel's
@@ -92,12 +105,17 @@ func (m *Monitor) checkHandshakes(now time.Time) {
 		}
 		age := now.Sub(ref)
 		threshold := m.staleThresholdFor(s.TunnelName, never)
+		// A move needs the normal handshake window, even during a longer
+		// no-handshake backoff. Keep the original retry deadline running.
+		if !s.EndpointChangedAt.IsZero() && now.Sub(m.endpointGraceStart(s)) <= handshakeStaleThreshold {
+			continue
+		}
 		if age <= threshold || !m.checkEnabledFor(s.TunnelName) {
 			continue
 		}
 		trigger := &handshakeRetry{
 			epoch: s.CounterEpoch, connectedAt: s.ConnectedAt,
-			lastHandshake: s.LastHandshakeTime, wake: lastWake,
+			lastHandshake: s.LastHandshakeTime, wake: lastWake, endpointChanged: s.EndpointChangedAt,
 		}
 		if m.startRetry(s.TunnelName, true, &retryState{handshake: trigger}) {
 			slog.Warn("handshake stale, triggering per-tunnel reconnect",
@@ -134,4 +152,16 @@ func (m *Monitor) noteNoHandshakeReconnect(name string) {
 		m.noHandshakeStreak = make(map[string]int)
 	}
 	m.noHandshakeStreak[name]++
+}
+
+// CanRefreshEndpoint leaves wake, network, ping and handshake recovery in
+// charge when they already own this session.
+func (m *Monitor) CanRefreshEndpoint(name string) bool {
+	if !m.online() {
+		return false
+	}
+	now := m.clock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.running && !m.stopping && m.retries[name] == nil && m.retries[""] == nil && (m.lastWake.IsZero() || now.Sub(m.lastWake) >= wakeGrace)
 }

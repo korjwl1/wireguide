@@ -104,6 +104,8 @@
     "dns_chip_global_hint": "此配置要求连接期间用隧道的 DNS 服务器替换系统 DNS，因此所有名称查询都会发往它们。",
     "dns_chip_split_hint": "此配置要求仅将这些域发往隧道的 DNS 服务器，其他名称仍由系统 DNS 应答。在 macOS 和搭载 systemd-resolved 的 Linux 上受支持；在 Windows 上连接会失败。",
     "dns_chip_search_hint": "此配置只设置了搜索域，没有 DNS 服务器。它要求保留系统 DNS 服务器，并在连接期间修改系统搜索域。搜索域在 macOS 和 Linux 上生效，Windows 会忽略。",
+    "dynamic_dns": "自动更新对等方地址（DDNS）",
+    "dynamic_dns_hint": "连接期间约每分钟查询一次对等方的主机名。连续两次确认新 IP 后，只更新该对等方的地址，无需重启隧道。",
     "health_check_override": "握手健康检查",
     "health_check_inherit": "跟随设置",
     "health_check_on": "开启",

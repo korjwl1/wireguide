@@ -54,12 +54,13 @@ type Engine struct {
 	SocketPinV4 uint32
 	SocketPinV6 uint32
 
-	// resolvedEndpointIPs caches the IP address each peer endpoint was
-	// resolved to during NewEngine. The network adapter uses these when
-	// installing bypass routes, instead of doing a second round of DNS
-	// lookups AFTER the tunnel routes have been installed (which would
-	// create a chicken-and-egg loop — the DNS query itself would try to
-	// route through the tunnel that hasn't finished coming up yet).
+	// DDNS can replace one pair while status readers are running.
+	endpointsMu       sync.RWMutex
+	endpointChangedAt time.Time
+
+	// The network manager and firewall share the same committed IPs.
+	// Connect resolves them before installing routes. A live DDNS update
+	// changes one slot in both slices under endpointsMu.
 	resolvedEndpointIPs []string
 
 	// resolvedEndpoints caches the full ip:port pairs for each peer
@@ -143,7 +144,7 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 		resolved := net.JoinHostPort(ips[0], port)
 		resolvedCfg.Peers[i].Endpoint = resolved
 		resolvedEndpointIPs = append(resolvedEndpointIPs, ips[0])
-		resolvedEndpoints = append(resolvedEndpoints, net.JoinHostPort(ips[0], port))
+		resolvedEndpoints = append(resolvedEndpoints, resolved)
 	}
 
 	// The kernel backend owns its adapter lifecycle; the platform network
@@ -338,10 +339,11 @@ func (e *Engine) Start() error {
 // InterfaceName returns the kernel interface name (utunN on macOS).
 func (e *Engine) InterfaceName() string { return e.ifaceName }
 
-// ResolvedEndpointIPs returns the IP addresses each peer endpoint was
-// resolved to at Connect time. Used by the network adapter for installing
-// bypass routes without re-running DNS through the tunnel.
+// ResolvedEndpointIPs returns committed addresses for installing bypass
+// routes without re-running DNS through the tunnel.
 func (e *Engine) ResolvedEndpointIPs() []string {
+	e.endpointsMu.RLock()
+	defer e.endpointsMu.RUnlock()
 	result := make([]string, len(e.resolvedEndpointIPs))
 	copy(result, e.resolvedEndpointIPs)
 	return result
@@ -350,6 +352,8 @@ func (e *Engine) ResolvedEndpointIPs() []string {
 // ResolvedEndpoints returns the full ip:port pairs for each resolved peer
 // endpoint. Used by the firewall to add port-specific allow rules.
 func (e *Engine) ResolvedEndpoints() []string {
+	e.endpointsMu.RLock()
+	defer e.endpointsMu.RUnlock()
 	result := make([]string, len(e.resolvedEndpoints))
 	copy(result, e.resolvedEndpoints)
 	return result

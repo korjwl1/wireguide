@@ -49,6 +49,7 @@ func TestManagerSetBackendFallsBack(t *testing.T) {
 
 // fakeKernelBackend exercises the Engine dispatch without a driver.
 type fakeKernelBackend struct {
+	endpointDevice
 	started   bool
 	closed    bool
 	endpoints []string

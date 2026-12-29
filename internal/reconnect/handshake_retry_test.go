@@ -13,7 +13,7 @@ import (
 // Change the reason for a queued retry while the helper is in preflight or
 // waiting for its suspension lock. No sleeps or live interfaces are needed.
 func TestHandshakeRetryChecksBeforeTeardown(t *testing.T) {
-	for _, change := range []string{"first handshake", "new handshake", "override off", "global off", "replaced", "missing", "offline", "wake"} {
+	for _, change := range []string{"first handshake", "new handshake", "override off", "global off", "replaced", "missing", "offline", "wake", "endpoint updated"} {
 		t.Run(change, func(t *testing.T) {
 			now := time.Unix(20_000_000, 0)
 			start := now.Add(-time.Hour)
@@ -49,6 +49,8 @@ func TestHandshakeRetryChecksBeforeTeardown(t *testing.T) {
 					next.State = domain.StateDisconnected
 				case "offline":
 					nd.online.Store(false)
+				case "endpoint updated":
+					next.EndpointChangedAt = now
 				case "wake":
 					m.noteWake()
 				}

@@ -34,6 +34,7 @@ type ConnectionStatus struct {
 	Duration          string    `json:"duration,omitempty"`
 	RxBytes           int64     `json:"rx_bytes"`
 	TxBytes           int64     `json:"tx_bytes"`
+	EndpointChangedAt time.Time `json:"-"` // same session, fresh recovery grace after DDNS
 	LastHandshakeTime time.Time `json:"-"`
 	LastHandshake     string    `json:"last_handshake,omitempty"`
 	Endpoint          string    `json:"endpoint,omitempty"`

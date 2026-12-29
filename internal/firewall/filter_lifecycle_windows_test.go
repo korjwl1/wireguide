@@ -164,3 +164,35 @@ func TestPinnedDNSFiltersIncludeInterfaceCondition(t *testing.T) {
 		t.Fatalf("unexpected permit counts: pinned=%d unpinned=%d", pinned, unpinned)
 	}
 }
+
+func TestDDNSFilterReplacementPreservesOtherTunnels(t *testing.T) {
+	w := stubWFP(t)
+	f := newTestWindowsFirewall()
+	if err := f.EnableKillSwitch("vpn", nil, []string{"192.0.2.1:51820"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddKillSwitchTunnel("other", nil, []string{"192.0.2.2:51820"}); err != nil {
+		t.Fatal(err)
+	}
+	other := slices.Clone(f.tunnelFilterIDs["other"])
+	base := slices.Clone(f.baseFilterIDs)
+	previous := w.names()
+	w.commitStatus = 0x80320001
+	next := []string{"192.0.2.42:51820"}
+	if err := f.AddKillSwitchTunnel("vpn", nil, next); err == nil || previous != w.names() {
+		t.Fatal("replacement did not abort cleanly")
+	}
+	w.commitStatus = 0
+	if err := f.AddKillSwitchTunnel("vpn", nil, next); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(other, f.tunnelFilterIDs["other"]) || !slices.Equal(base, f.baseFilterIDs) ||
+		strings.Contains(w.names(), "192.0.2.1") || !strings.Contains(w.names(), "192.0.2.42") || !strings.Contains(w.names(), "192.0.2.2") {
+		t.Fatal(w.names())
+	}
+	next[0] = "192.0.2.3:51820"
+	w.commitStatus = 0x80320001
+	if err := f.AddKillSwitchTunnel("vpn", nil, []string{"192.0.2.42:51820"}); err != nil {
+		t.Fatal("unchanged set should not open another transaction")
+	}
+}

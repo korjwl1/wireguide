@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"runtime"
+	"slices"
 	"sync"
 	"unsafe"
 
@@ -64,7 +65,8 @@ type WindowsFirewall struct {
 	// tunnel's filters without disturbing the base catch-all set or
 	// other tunnels' filters. Each tunnel has its own adapter name.
 	tunnelFilterIDs map[string][]uint64
-	baseFilterIDs   []uint64 // kill-switch-only permits and catch-all blocks
+	tunnelEndpoints map[string][]string // last committed per-interface permit set
+	baseFilterIDs   []uint64            // kill-switch-only permits and catch-all blocks
 
 	// endpointProtectionFilterIDs tracks the BLOCK filters installed by
 	// EnableEndpointProtection. Keyed by tunnel interface name. Separate
@@ -255,6 +257,7 @@ func (f *WindowsFirewall) closeSession() {
 	f.dnsProtectionEnabled = false
 	f.baseFilterIDs = nil
 	f.tunnelFilterIDs = nil
+	f.tunnelEndpoints = nil
 	f.endpointProtectionFilterIDs = nil
 	f.endpointProtectionState = nil
 	f.dnsFilterIDs = nil
@@ -399,7 +402,7 @@ func (f *WindowsFirewall) EnableKillSwitch(interfaceName string, _ []string, end
 	f.killSwitchEnabled = true
 	f.baseFilterIDs = baseIDs
 	if interfaceName != "" {
-		f.recordTunnelFiltersLocked(interfaceName, tunnelIDs)
+		f.recordTunnelFiltersLocked(interfaceName, tunnelIDs, endpoints)
 	}
 	if narrowDNS {
 		f.dnsFilterIDs = dnsIDs
@@ -491,22 +494,30 @@ func (f *WindowsFirewall) installTunnelFiltersLocked(interfaceName string, endpo
 // transaction committed. An aborted transaction must record nothing: a
 // tracked-but-absent permit makes addTunnelFiltersLocked skip the tunnel and
 // leaves it blocked by the kill switch. Caller MUST hold f.mu.
-func (f *WindowsFirewall) recordTunnelFiltersLocked(interfaceName string, ids []uint64) {
+func (f *WindowsFirewall) recordTunnelFiltersLocked(interfaceName string, ids []uint64, endpoints []string) {
 	if f.tunnelFilterIDs == nil {
 		f.tunnelFilterIDs = make(map[string][]uint64, 1)
 	}
 	f.tunnelFilterIDs[interfaceName] = ids
+	if f.tunnelEndpoints == nil {
+		f.tunnelEndpoints = make(map[string][]string)
+	}
+	f.tunnelEndpoints[interfaceName] = slices.Clone(endpoints)
 }
 
 // addTunnelFiltersLocked wraps installTunnelFiltersLocked in its own
 // transaction for callers (AddKillSwitchTunnel) that arrive after the
 // kill switch is already enabled. Caller MUST hold f.mu.
 func (f *WindowsFirewall) addTunnelFiltersLocked(interfaceName string, endpoints []string) error {
-	if len(f.tunnelFilterIDs[interfaceName]) > 0 {
+	previous := f.tunnelFilterIDs[interfaceName]
+	if len(previous) > 0 && slices.Equal(f.tunnelEndpoints[interfaceName], endpoints) {
 		return nil
 	}
 	var ids []uint64
 	err := runWFPTransaction(f.txnOps(), "add-tunnel", func() error {
+		if err := deleteWFPFilters(f.deleteFilter, previous, "old tunnel"); err != nil {
+			return err
+		}
 		var err error
 		ids, err = f.installTunnelFiltersLocked(interfaceName, endpoints)
 		return err
@@ -514,7 +525,7 @@ func (f *WindowsFirewall) addTunnelFiltersLocked(interfaceName string, endpoints
 	if err != nil {
 		return err
 	}
-	f.recordTunnelFiltersLocked(interfaceName, ids)
+	f.recordTunnelFiltersLocked(interfaceName, ids, endpoints)
 	return nil
 }
 
@@ -567,7 +578,7 @@ func (f *WindowsFirewall) addEndpointFilterLocked(ip net.IP) (uint64, error) {
 // AddKillSwitchTunnel installs Permit-tunnel + Permit-endpoint filters
 // for one tunnel into the active kill-switch filter set. No-op if the
 // kill switch isn't enabled. Safe to call multiple times for the same
-// name (an existing tracked set is left unchanged).
+// name. Replace changed endpoints in the same transaction as their permits.
 func (f *WindowsFirewall) AddKillSwitchTunnel(interfaceName string, _ []string, endpoints []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -600,6 +611,7 @@ func (f *WindowsFirewall) RemoveKillSwitchTunnel(interfaceName string) error {
 		return err
 	}
 	delete(f.tunnelFilterIDs, interfaceName)
+	delete(f.tunnelEndpoints, interfaceName)
 	return nil
 }
 
@@ -738,6 +750,7 @@ func (f *WindowsFirewall) DisableKillSwitch() error {
 	f.killSwitchEnabled = false
 	f.baseFilterIDs = nil
 	f.tunnelFilterIDs = nil
+	f.tunnelEndpoints = nil
 	if f.dnsProtectionEnabled {
 		f.dnsFilterIDs = dnsIDs
 	}

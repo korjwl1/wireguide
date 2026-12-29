@@ -378,6 +378,16 @@ export function GetTunnelDetail(name) {
 }
 
 /**
+ * GetTunnelDynamicDNS reports whether the helper may refresh this profile's
+ * hostname endpoints while connected. Existing profiles default to off.
+ * @param {string} name
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function GetTunnelDynamicDNS(name) {
+    return $Call.ByID(4184013657, name);
+}
+
+/**
  * GetTunnelHealthCheck returns the tunnel's handshake health-check override:
  * "on", "off" or "inherit" (follow the global setting). Missing or unknown
  * values read as "inherit".
@@ -759,6 +769,17 @@ export function SetPinInterface(enabled) {
  */
 export function SetTunnelBackend(backend) {
     return $Call.ByID(1967609811, backend);
+}
+
+/**
+ * SetTunnelDynamicDNS changes only local metadata. The helper reads it while
+ * connected, so toggling this setting never requires a reconnect.
+ * @param {string} name
+ * @param {boolean} enabled
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetTunnelDynamicDNS(name, enabled) {
+    return $Call.ByID(1185969285, name, enabled);
 }
 
 /**

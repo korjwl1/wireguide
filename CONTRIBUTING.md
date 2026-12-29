@@ -115,6 +115,11 @@ Live and privileged tests are skipped unless an environment variable opts in:
 - `WIREGUIDE_TEST_MACOS_LIVE=1` — native macOS integration; needs root
 - `WIREGUIDE_TEST_NFT=1` — Linux nftables kill switch; run it inside a separate
   network namespace (`sudo unshare --net`), as CI does
+- `WIREGUIDE_TEST_DDNS_NETNS=1` — run `TestDDNSInLinuxNetns` in
+  `internal/helper` inside an empty network namespace in a disposable Linux
+  VM. It needs `ip`, `wg`, `nft`, a kernel WireGuard driver and `/dev/net/tun`.
+  It changes local routes and firewall rules and sends packets through both
+  backends before and after an address change.
 - `WIREGUIDE_TEST_APP_ICON=1` — native connection icon and webview checks
 - `WIREGUIDE_TEST_TRAY=1`, `WIREGUIDE_TEST_LAUNCHD=1`, `WIREGUIDE_TEST_BTM=1` —
   macOS tray, per-user launchd socket activation and ServiceManagement probes,

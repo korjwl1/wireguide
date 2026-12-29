@@ -38,6 +38,7 @@ const (
 	peerHasPersistentKeepalive = 1 << 2
 	peerHasEndpoint            = 1 << 3
 	peerReplaceAllowedIPs      = 1 << 5
+	peerUpdateOnly             = 1 << 7
 
 	adapterStateDown = 0
 	adapterStateUp   = 1
@@ -312,6 +313,48 @@ func (a *Adapter) SetConfiguration(cfg *Configuration) error {
 	if err != nil {
 		return err
 	}
+	return a.applyConfigurationLocked(raw, backing)
+}
+
+// SetPeerEndpoint changes only the outer address of an existing peer.
+func (a *Adapter) SetPeerEndpoint(key [32]byte, endpoint netip.AddrPort) error {
+	if a == nil {
+		return errors.New("WireGuard adapter is nil")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.handle == 0 {
+		return errors.New("WireGuard adapter is closed")
+	}
+	raw, backing, err := encodePeerEndpoint(key, endpoint)
+	if err != nil {
+		return err
+	}
+	return a.applyConfigurationLocked(raw, backing)
+}
+
+// Leave interface flags and AllowedIPsCount zero. In particular, neither
+// INTERFACE_REPLACE_PEERS nor PEER_REPLACE_ALLOWED_IPS belongs in this update.
+func encodePeerEndpoint(key [32]byte, endpoint netip.AddrPort) ([]byte, []uint64, error) {
+	if !endpoint.IsValid() || endpoint.Port() == 0 {
+		return nil, nil, errors.New("invalid WireGuard endpoint")
+	}
+	addr, err := encodeSockaddr(endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	off := int(unsafe.Sizeof(wireguardInterface{}))
+	raw, backing := alignedBytes(off + int(unsafe.Sizeof(wireguardPeer{})))
+	iface := (*wireguardInterface)(unsafe.Pointer(&raw[0]))
+	iface.PeersCount = 1
+	p := (*wireguardPeer)(unsafe.Pointer(&raw[off]))
+	p.Flags = peerHasPublicKey | peerHasEndpoint | peerUpdateOnly
+	p.PublicKey = key
+	p.Endpoint = addr
+	return raw, backing, nil
+}
+
+func (a *Adapter) applyConfigurationLocked(raw []byte, backing []uint64) error {
 	ok, _, callErr := a.api.setConfig.Call(
 		a.handle,
 		uintptr(unsafe.Pointer(&raw[0])),

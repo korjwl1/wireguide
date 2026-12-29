@@ -42,6 +42,7 @@ func (h *Helper) pingHealthLoop() {
 			if h.userTunnelStore == nil {
 				continue
 			}
+			var dynamic []ddnsSession
 			for _, status := range h.manager.AllStatuses() {
 				if ctx.Err() != nil {
 					return
@@ -51,6 +52,9 @@ func (h *Helper) pingHealthLoop() {
 				}
 				name := status.TunnelName
 				meta, err := h.userTunnelStore.LoadMeta(name)
+				if err == nil && meta != nil && meta.DynamicDNS && status.CounterEpoch != "" {
+					dynamic = append(dynamic, ddnsSession{name, status.CounterEpoch})
+				}
 				if err != nil || meta == nil || meta.PingHealth == nil || !meta.PingHealth.Enabled {
 					delete(states, name)
 					continue
@@ -87,7 +91,7 @@ func (h *Helper) pingHealthLoop() {
 					states[name] = state
 				}
 				state.seen = now
-				if !state.policy.Due(now, status.ConnectedAt, config) {
+				if !state.policy.DueForSession(now, status, config) {
 					continue
 				}
 				reachable, err := healthcheck.Check(ctx, status.InterfaceName, config.Targets, healthcheck.Probe)
@@ -100,7 +104,7 @@ func (h *Helper) pingHealthLoop() {
 				h.connectMu.Lock()
 				current := h.manager.StatusFor(name)
 				latest, loadErr := h.userTunnelStore.LoadMeta(name)
-				if current != nil && current.State == domain.StateConnected && current.ConnectedAt.Equal(status.ConnectedAt) && current.InterfaceName == status.InterfaceName && loadErr == nil && latest != nil && latest.PingHealth != nil {
+				if current != nil && current.State == domain.StateConnected && current.ConnectedAt.Equal(status.ConnectedAt) && current.EndpointChangedAt.Equal(status.EndpointChangedAt) && current.InterfaceName == status.InterfaceName && loadErr == nil && latest != nil && latest.PingHealth != nil {
 					latestConfig, err := latest.PingHealth.Normalize()
 					if err == nil && reflect.DeepEqual(config, latestConfig) && ctx.Err() == nil && state.policy.Observe(time.Now(), reachable) {
 						slog.Warn("ping targets failed repeatedly; reconnecting tunnel", "tunnel", name, "failures", config.FailureThreshold)
@@ -108,6 +112,11 @@ func (h *Helper) pingHealthLoop() {
 					}
 				}
 				h.connectMu.Unlock()
+			}
+			// A slow resolver must not delay ping or queue unbounded snapshots.
+			select {
+			case h.ddnsJobs <- dynamic:
+			default:
 			}
 			// Retain cooldown briefly while a tunnel is reconnecting, but avoid
 			// accumulating state forever for removed/renamed tunnels.

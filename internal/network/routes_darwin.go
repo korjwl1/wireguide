@@ -3,6 +3,7 @@
 package network
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -234,7 +235,7 @@ func (m *DarwinManager) AddRoutes(ifaceName string, allowedIPs []string, fullTun
 // sends blocked and the route watchdog reports the unsafe endpoint.
 func (m *DarwinManager) installBlackholeBypass(ipStr string, isV6 bool) {
 	if existing, err := lookupEndpointRoute(ipStr); err == nil && existing.blocksTraffic() {
-		m.recordBypass(ipStr)
+		m.recordBypass(ipStr, "")
 		return // don't generate new route events for an unchanged safe outage
 	}
 	family := "-inet"
@@ -252,18 +253,54 @@ func (m *DarwinManager) installBlackholeBypass(ipStr string, isV6 bool) {
 			return
 		}
 	}
-	m.recordBypass(ipStr)
+	m.recordBypass(ipStr, "")
 }
 
-func (m *DarwinManager) recordBypass(ipStr string) {
+// The scope is part of a Darwin host route's identity. It can differ
+// between addresses after an interface change or an unscoped fallback.
+type darwinBypass struct {
+	ip, scope string
+}
+
+func (m *DarwinManager) recordBypass(ip, scope string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, existing := range m.bypassEndpoints {
-		if existing == ipStr {
-			return
+	route := darwinBypass{ip, scope}
+	if !slices.Contains(m.bypassEndpoints, route) {
+		m.bypassEndpoints = append(m.bypassEndpoints, route)
+	}
+}
+
+// Caller holds routeMu. Keep failed deletes available for teardown retry.
+func (m *DarwinManager) removeBypasses(match func(string) bool) error {
+	m.mu.Lock()
+	routes := slices.Clone(m.bypassEndpoints)
+	m.mu.Unlock()
+	var result error
+	kept := routes[:0]
+	for _, route := range routes {
+		if match != nil && !match(route.ip) {
+			kept = append(kept, route)
+			continue
+		}
+		family := "-inet"
+		if strings.Contains(route.ip, ":") {
+			family = "-inet6"
+		}
+		args := []string{"-q", "-n", "delete", family, route.ip}
+		if route.scope != "" {
+			args = append(args, "-ifscope", route.scope)
+		}
+		if err := run("route", args...); err != nil {
+			slog.Debug("bypass route delete failed (may already be gone)", "ip", route.ip, "error", err)
+			result = errors.Join(result, err)
+			kept = append(kept, route)
 		}
 	}
-	m.bypassEndpoints = append(m.bypassEndpoints, ipStr)
+	m.mu.Lock()
+	m.bypassEndpoints = kept
+	m.mu.Unlock()
+	return result
 }
 
 // addBypassForIP installs a host route for one already-resolved peer endpoint
@@ -328,6 +365,7 @@ func (m *DarwinManager) addBypassForIP(ipStr, gwV4, gwV6 string, gwV4Err, gwV6Er
 						return fmt.Errorf("bypass route %s via %s (ifscope %s failed, unscoped also failed): %v", ipStr, gw, iface, err4)
 					}
 				}
+				iface = ""
 			}
 		}
 	} else {
@@ -337,7 +375,7 @@ func (m *DarwinManager) addBypassForIP(ipStr, gwV4, gwV6 string, gwV4Err, gwV6Er
 			}
 		}
 	}
-	m.recordBypass(ipStr)
+	m.recordBypass(ipStr, iface)
 	return nil
 }
 
@@ -364,15 +402,12 @@ func (m *DarwinManager) RemoveRoutes(ifaceName string, allowedIPs []string, full
 	m.deleteInterfaceRoutes(ifaceName, "inet")
 	m.deleteInterfaceRoutes(ifaceName, "inet6")
 
-	// Snapshot bypass list under the lock, then delete outside.
-	// Also clear lastDNS / lastMTU here so a delayed reapply
+	// Clear lastDNS / lastMTU here so a delayed reapply
 	// callback that the monitor.Stop() above couldn't preempt
 	// (e.g. callback was past its mu.Unlock() but before its
 	// applyDNS call) doesn't re-write the now-defunct DNS overrides
 	// on every networksetup service.
 	m.mu.Lock()
-	bypass := m.bypassEndpoints
-	m.bypassEndpoints = nil
 	m.lastIface = ""
 	m.lastEndpoints = nil
 	m.lastGatewayV4 = ""
@@ -383,15 +418,7 @@ func (m *DarwinManager) RemoveRoutes(ifaceName string, allowedIPs []string, full
 	m.lastMTU = 0
 	m.mu.Unlock()
 
-	for _, ip := range bypass {
-		family := "-inet"
-		if strings.Contains(ip, ":") {
-			family = "-inet6"
-		}
-		if err := run("route", "-q", "-n", "delete", family, ip); err != nil {
-			slog.Debug("bypass route delete failed (may already be gone)", "ip", ip, "error", err)
-		}
-	}
+	_ = m.removeBypasses(nil)
 	return nil
 }
 

@@ -12,7 +12,7 @@ import (
 )
 
 // Each writer can use a separate TunnelStore for the same sidecar.
-func TestWatchFolderKeepsConcurrentHealthAndNotes(t *testing.T) {
+func TestWatchFolderKeepsConcurrentHealthDDNSAndNotes(t *testing.T) {
 	f := newWatchFixture(t)
 	f.start()
 	f.write("lab.conf", watchConf("192.0.2.5"))
@@ -21,7 +21,7 @@ func TestWatchFolderKeepsConcurrentHealthAndNotes(t *testing.T) {
 	for i, value := range []string{"on", "off", "inherit"} {
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		wg.Add(2)
+		wg.Add(3)
 		go func() {
 			defer wg.Done()
 			<-start
@@ -33,6 +33,13 @@ func TestWatchFolderKeepsConcurrentHealthAndNotes(t *testing.T) {
 			defer wg.Done()
 			<-start
 			if err := other.SetTunnelNotes("lab", "kept-"+value); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := other.SetTunnelDynamicDNS("lab", i%2 == 0); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -51,8 +58,8 @@ func TestWatchFolderKeepsConcurrentHealthAndNotes(t *testing.T) {
 			t.Fatalf("expected %q; got %q: %v", value, v, err)
 		}
 		meta, err := f.svc.tunnelStore.LoadMeta("lab")
-		if err != nil || meta.WatchFile == "" || meta.WatchSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(content))) || meta.Notes != "kept-"+value {
-			t.Fatalf("watch metadata or notes lost: %v", err)
+		if err != nil || meta.WatchFile == "" || meta.WatchSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(content))) || meta.Notes != "kept-"+value || meta.DynamicDNS != (i%2 == 0) {
+			t.Fatalf("watch metadata, DDNS or notes lost: %v", err)
 		}
 		if got := f.dns("lab"); got != dns {
 			t.Fatalf("DNS = %q, want %q", got, dns)
