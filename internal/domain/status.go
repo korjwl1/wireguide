@@ -48,6 +48,10 @@ type ConnectionStatus struct {
 	// which tunnels are active.
 	ActiveTunnels []string `json:"active_tunnels,omitempty"`
 
+	// WantedTunnels includes reconnect and crash-restore intent, including
+	// intervals with no transport. It is not an indication of connectivity.
+	WantedTunnels []string `json:"wanted_tunnels,omitempty"`
+
 	// Tunnels carries per-tunnel status for multi-tunnel setups. The frontend
 	// uses this to show stats for the selected tunnel rather than the "primary".
 	Tunnels []ConnectionStatus `json:"tunnels,omitempty"`

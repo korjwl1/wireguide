@@ -230,17 +230,6 @@ func (h *Helper) automationConnect(name, reason, ssid string) {
 		slog.Warn("automation: tunnel store unavailable, cannot connect", "tunnel", name)
 		return
 	}
-	cfg, err := h.userTunnelStore.Load(name)
-	if err != nil {
-		slog.Warn("automation: cannot load tunnel config", "tunnel", name, "error", err)
-		return
-	}
-	if cidr, addr, overlaps := overlapsLocalNetwork(cfg); overlaps {
-		h.reportAutomationOverlap(name, cidr, addr)
-		return
-	}
-	h.clearAutomationSkip(name)
-	slog.Info("automation: rule connect", "tunnel", name, "reason", reason, "ssid", ssid)
 	h.connectMu.Lock()
 	select {
 	case <-h.done:
@@ -256,6 +245,21 @@ func (h *Helper) automationConnect(name, reason, ssid string) {
 		slog.Info("automation: connect skipped, manual override latched", "tunnel", name)
 		return
 	}
+	// A folder edit can commit while automation waits for connectMu.
+	// Check the LAN against the same profile we are about to connect.
+	cfg, err := h.userTunnelStore.Load(name)
+	if err != nil {
+		h.connectMu.Unlock()
+		slog.Warn("automation: cannot load tunnel config", "tunnel", name, "error", err)
+		return
+	}
+	if cidr, addr, overlaps := overlapsLocalNetwork(cfg); overlaps {
+		h.connectMu.Unlock()
+		h.reportAutomationOverlap(name, cidr, addr)
+		return
+	}
+	h.clearAutomationSkip(name)
+	slog.Info("automation: rule connect", "tunnel", name, "reason", reason, "ssid", ssid)
 	err = h.doConnectWithOwnerHeld(cfg, &ssid)
 	if err == nil {
 		// Same firewall follow-up a manual connect does — otherwise a

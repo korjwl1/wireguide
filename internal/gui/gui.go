@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
+	"time"
 
 	wgapp "github.com/korjwl1/wireguide/internal/app"
 	"github.com/korjwl1/wireguide/internal/autostart"
@@ -355,7 +357,7 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	// so the 1 Hz status stream doesn't trigger IPC round-trips on every event.
 	bridge := newEventBridge(app, clients, trayMgr.setIconState, func(status domain.ConnectionStatus, source *ipc.Client) {
 		wgapp.ObserveHistoryStatus(tunnelService, status, source)
-		folderWatcher.ObserveActive(status.ActiveTunnels)
+		folderWatcher.ObserveActive(slices.Concat(status.ActiveTunnels, status.WantedTunnels))
 	}, trayMgr.quitApp)
 	bridge.notify = notify
 	bridge.onNetworkChange = folderWatcher.Rescan
@@ -386,16 +388,20 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	healthWg.Add(1)
 	startConfigWatcher(app, configFilePath(paths.ConfigDir), paths.TunnelsDir, folderWatcher.Rescan, healthDone, &healthWg)
 
-	healthWg.Add(1)
+	// A filesystem call on an unmounted network share can outlive
+	// shutdown. Bound the wait separately from the other GUI workers.
+	watchDone := make(chan struct{})
 	go func() {
-		defer healthWg.Done()
+		defer close(watchDone)
 		folderWatcher.Run(func() string {
 			if s, err := settingsStore.Load(); err == nil && s != nil {
 				return s.WatchFolder
 			}
 			return ""
 		}, func(status wgapp.WatchFolderStatus) {
-			app.Event.Emit("watch_folder_status", status)
+			if !appQuitting.Load() {
+				app.Event.Emit("watch_folder_status", status)
+			}
 		}, healthDone)
 	}()
 
@@ -452,5 +458,10 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	instance.BeginShutdown()
 	stopHealth()
 	healthWg.Wait()
+	select {
+	case <-watchDone:
+	case <-time.After(time.Second):
+		slog.Warn("watch folder is still waiting for the filesystem during shutdown")
+	}
 	return err
 }

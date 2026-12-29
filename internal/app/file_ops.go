@@ -152,7 +152,7 @@ func (s *TunnelService) UpdateConfig(name, content string) ([]config.Diagnostic,
 	}
 	cfg.Name = name
 	saved, loadErr := s.tunnelStore.Load(name)
-	if err := s.tunnelStore.Save(cfg); err != nil {
+	if err := s.commitEdit(cfg, "", ""); err != nil {
 		return nil, err
 	}
 	if loadErr == nil && sameAddressIPs(saved.Interface.Address, cfg.Interface.Address) {

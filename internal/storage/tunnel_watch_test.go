@@ -16,6 +16,20 @@ func watchTestContent(dns string) string {
 	return config.Serialize(cfg)
 }
 
+func updateWatched(s *TunnelStore, name, content, file, sum string) error {
+	cfg, err := ParseValidConfig(content)
+	if err != nil {
+		return err
+	}
+	cfg.Name = name
+	edit, cleanup, err := s.StageEdit(cfg, file, sum)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return s.CommitEdit(edit)
+}
+
 func TestImportWatchedRecordsSourceAndUpdatesOnlyOwnTunnel(t *testing.T) {
 	s := NewTunnelStore(t.TempDir())
 	const file = "/sync/work.conf"
@@ -30,7 +44,7 @@ func TestImportWatchedRecordsSourceAndUpdatesOnlyOwnTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.UpdateWatched("work", watchTestContent("9.9.9.9"), file, "h2"); err != nil {
+	if err := updateWatched(s, "work", watchTestContent("9.9.9.9"), file, "h2"); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := s.Load("work")
@@ -43,7 +57,7 @@ func TestImportWatchedRecordsSourceAndUpdatesOnlyOwnTunnel(t *testing.T) {
 	}
 
 	// A file other than the recorded source must not update the tunnel.
-	if err := s.UpdateWatched("work", watchTestContent("8.8.8.8"), "/sync/other.conf", "h3"); !errors.Is(err, ErrNotWatched) {
+	if err := updateWatched(s, "work", watchTestContent("8.8.8.8"), "/sync/other.conf", "h3"); !errors.Is(err, ErrNotWatched) {
 		t.Fatalf("update from another file = %v, want ErrNotWatched", err)
 	}
 	// A tunnel created by hand is never overwritten from the folder.
@@ -52,17 +66,17 @@ func TestImportWatchedRecordsSourceAndUpdatesOnlyOwnTunnel(t *testing.T) {
 	if err := s.Save(manual); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateWatched("manual", watchTestContent("8.8.8.8"), file, "h3"); !errors.Is(err, ErrNotWatched) {
+	if err := updateWatched(s, "manual", watchTestContent("8.8.8.8"), file, "h3"); !errors.Is(err, ErrNotWatched) {
 		t.Fatalf("update of a manual tunnel = %v, want ErrNotWatched", err)
 	}
 	if cfg, _ := s.Load("manual"); cfg.Interface.DNS[0] != "1.1.1.1" {
 		t.Fatalf("manual tunnel changed: %+v", cfg.Interface.DNS)
 	}
-	if err := s.UpdateWatched("gone", watchTestContent("8.8.8.8"), file, "h3"); !errors.Is(err, ErrNotWatched) {
+	if err := updateWatched(s, "gone", watchTestContent("8.8.8.8"), file, "h3"); !errors.Is(err, ErrNotWatched) {
 		t.Fatalf("update of a missing tunnel = %v, want ErrNotWatched", err)
 	}
 	// Invalid content is rejected before anything is written.
-	if err := s.UpdateWatched("work", "[Interface]\nPrivateKey = nope\n", file, "h4"); err == nil {
+	if err := updateWatched(s, "work", "[Interface]\nPrivateKey = nope\n", file, "h4"); err == nil {
 		t.Fatal("invalid content accepted")
 	}
 	if meta, _ := s.LoadMeta("work"); meta.WatchSHA256 != "h2" {

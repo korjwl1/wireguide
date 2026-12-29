@@ -36,9 +36,11 @@ import (
 // connected; clients still accept the older helpers' generic error.
 // Minor 9 adds event.network_changed. An older helper never sends it; the
 // GUI then only misses this one rescan trigger.
+// Minor 10 adds Tunnel.CommitEdit, ConnectRequest.CheckStored and optional
+// wanted_tunnels in active/status responses for deferred profile edits.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 9
+	ProtocolMinor = 10
 )
 
 // ProtocolVersion is the canonical "major.minor" string used in
@@ -152,6 +154,7 @@ const (
 	// Profile mutations that inspect live state run under helper connectMu.
 	MethodRename           = "Tunnel.Rename"
 	MethodDelete           = "Tunnel.Delete"
+	MethodCommitEdit       = "Tunnel.CommitEdit"
 	MethodSetKillSwitch    = "Firewall.SetKillSwitch"
 	MethodSetDNSProtection = "Firewall.SetDNSProtection"
 	MethodSetHealthCheck   = "Monitor.SetHealthCheck"

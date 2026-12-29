@@ -13,7 +13,7 @@ import (
 	"github.com/korjwl1/wireguide/internal/config"
 )
 
-// ErrNotWatched is returned by UpdateWatched when the tunnel was not imported
+// ErrNotWatched is returned by a staged edit when the tunnel was not imported
 // from the given watch-folder file (created by hand, imported from another
 // file, or deleted and replaced since the caller looked).
 var ErrNotWatched = errors.New("tunnel was not imported from this watch folder file")
@@ -29,42 +29,6 @@ type WatchedTunnel struct {
 // recording the source file is published under the same lock as the config.
 func (s *TunnelStore) ImportWatched(name, content, file, sha256 string) (*config.WireGuardConfig, error) {
 	return s.importContent(name, content, &TunnelMeta{WatchFile: file, WatchSHA256: sha256})
-}
-
-// UpdateWatched replaces the config of a tunnel imported from file. The
-// ownership check and the write happen under one store lock, so a tunnel the
-// user created by hand can never be overwritten from the folder. Other
-// metadata (notes, health check, creation time) is kept.
-func (s *TunnelStore) UpdateWatched(name, content, file, sha256 string) error {
-	if err := ValidateTunnelName(name); err != nil {
-		return err
-	}
-	cfg, err := ParseValidConfig(content)
-	if err != nil {
-		return err
-	}
-	cfg.Name = name
-
-	unlock, err := s.lockWrite()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if !s.exists(name) {
-		return ErrNotWatched
-	}
-	meta, err := s.loadMetaLocked(name)
-	if err != nil {
-		return err
-	}
-	if meta.WatchFile == "" || meta.WatchFile != file {
-		return ErrNotWatched
-	}
-	if err := s.saveLocked(cfg); err != nil {
-		return err
-	}
-	meta.WatchSHA256 = sha256
-	return s.saveMetaLocked(name, meta)
 }
 
 // ErrNameInUse is returned by AdoptWatched when the existing tunnel cannot be
@@ -145,7 +109,9 @@ func (s *TunnelStore) WatchedTunnels() (map[string]WatchedTunnel, error) {
 const maxWatchFolderStateSize = 4 << 20
 
 // WatchFolderState persists, per watch-folder file, the hash of the content
-// last imported from it. It tells a tunnel the user deleted (the hash is
+// last observed for a managed tunnel, even if the update was deferred.
+// WatchSHA256 in the tunnel sidecar tracks the applied version. The
+// observed version distinguishes a tunnel the user deleted (the hash is
 // recorded but no tunnel claims the file) from a file that was never
 // imported, so deleting an imported tunnel is not undone on the next scan.
 // Only the single GUI instance writes it.

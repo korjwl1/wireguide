@@ -29,8 +29,9 @@ type watchFixture struct {
 	folder  string
 	stopped int // timers stopped by a newer event for the same file
 
-	mu     sync.Mutex
-	active []string
+	mu          sync.Mutex
+	active      []string
+	beforeReply func()
 }
 
 func newWatchFixture(t *testing.T) *watchFixture {
@@ -55,9 +56,17 @@ func newWatchFixture(t *testing.T) *watchFixture {
 	})
 	server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) {
 		f.mu.Lock()
-		defer f.mu.Unlock()
-		return ipc.ActiveTunnelsResponse{Names: append([]string{}, f.active...)}, nil
+		names := slices.Clone(f.active)
+		fn := f.beforeReply
+		f.beforeReply = nil
+		f.mu.Unlock()
+		if fn != nil {
+			fn()
+		}
+		return ipc.ActiveTunnelsResponse{Names: names}, nil
 	})
+	store := storage.NewTunnelStore(t.TempDir())
+	serveTestEdits(server, store)
 	go server.Serve()
 	t.Cleanup(server.Shutdown)
 	client, err := ipc.NewClient(addr)
@@ -66,7 +75,7 @@ func newWatchFixture(t *testing.T) *watchFixture {
 	}
 	t.Cleanup(func() { client.Close() })
 
-	f.svc = &TunnelService{tunnelStore: storage.NewTunnelStore(t.TempDir()), clients: ipc.NewClientHolder(client)}
+	f.svc = &TunnelService{tunnelStore: store, clients: ipc.NewClientHolder(client)}
 	f.state = storage.NewWatchFolderState(t.TempDir())
 	f.restart()
 	return f
@@ -103,7 +112,7 @@ func (f *watchFixture) flush() WatchFolderStatus {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		f.watcher.settle(name)
+		f.watcher.settle(f.watcher.timers[name])
 	}
 	f.watcher.publish(nil)
 	return f.watcher.Status()

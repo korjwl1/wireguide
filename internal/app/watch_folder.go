@@ -104,10 +104,12 @@ type FolderWatcher struct {
 	watching  string // folder, its parent while the folder is missing, or ""
 	folderErr string
 	present   bool // folder validated and listed by the last reload
-	timers    map[string]func() bool
-	settled   chan string
+	timers    map[string]*watchTimer
+	settled   chan *watchTimer
+	files     map[string]bool // candidates selected by the same limit as a full scan
+	truncated bool
 	issues    map[string]WatchFileStatus
-	imported  map[string]string // nil until loaded from state
+	observed  map[string]string // last valid version seen, including deferred changes
 	errorRun  int               // consecutive watcher errors without a good event
 
 	onSettled func(name string) // test hook: runs after a file was handled
@@ -124,8 +126,9 @@ func NewFolderWatcher(service *TunnelService, state *storage.WatchFolderState) *
 		rescanCh:  make(chan struct{}, 1),
 		retryCh:   make(chan struct{}, 1),
 		status:    WatchFolderStatus{Files: []WatchFileStatus{}},
-		timers:    map[string]func() bool{},
-		settled:   make(chan string, maxWatchFolderFiles),
+		timers:    map[string]*watchTimer{},
+		files:     map[string]bool{},
+		settled:   make(chan *watchTimer, maxWatchFolderFiles),
 		issues:    map[string]WatchFileStatus{},
 	}
 }
@@ -204,8 +207,8 @@ func (w *FolderWatcher) Run(folder func() string, onChange func(WatchFolderStatu
 			} else {
 				w.disarm()
 			}
-		case name := <-w.settled:
-			w.settle(name)
+		case item := <-w.settled:
+			w.settle(item)
 		}
 		w.publish(onChange)
 	}
@@ -216,11 +219,8 @@ func (w *FolderWatcher) Run(folder func() string, onChange func(WatchFolderStatu
 // trigger instead of being re-armed in a tight loop.
 func (w *FolderWatcher) handleWatchError(err error) {
 	if errors.Is(err, errWatchOverflow) {
-		if w.present {
-			w.rescanFiles()
-		} else {
-			w.reload(w.folder)
-		}
+		// A missing root or its replacement can be one of the lost events.
+		w.reload(w.folder)
 		return
 	}
 	w.errorRun++
@@ -235,11 +235,13 @@ func (w *FolderWatcher) handleWatchError(err error) {
 
 // reload re-arms the watch for folder and rescans it.
 func (w *FolderWatcher) reload(folder string) {
+	w.stopTimers()
+	clear(w.files)
+	w.truncated = false
 	if folder != w.folder {
 		w.folder = folder
-		w.stopTimers()
 		w.issues = map[string]WatchFileStatus{}
-		w.imported = nil
+		w.observed = nil
 		w.errorRun = 0
 	}
 	w.folderErr = ""
@@ -290,6 +292,10 @@ func (w *FolderWatcher) disarm() {
 func (w *FolderWatcher) rescanFiles() {
 	names, err := listWatchFolder(w.folder)
 	complete := err == nil
+	w.truncated = errors.Is(err, errTooManyWatchFiles)
+	if complete && w.folderErr == errTooManyWatchFiles.Error() {
+		w.folderErr = ""
+	}
 	if err != nil {
 		w.folderErr = err.Error()
 		if !errors.Is(err, errTooManyWatchFiles) {
@@ -300,27 +306,37 @@ func (w *FolderWatcher) rescanFiles() {
 	for _, name := range names {
 		listed[name] = true
 	}
+	w.files = listed
+	for name, timer := range w.timers {
+		if !listed[name] {
+			timer.stop()
+			delete(w.timers, name)
+		}
+	}
 	for name := range w.issues {
 		if !listed[name] {
 			delete(w.issues, name)
 		}
 	}
 	if complete {
-		imported := w.importedState()
+		observed := w.observedState()
 		changed := false
-		for path := range imported {
+		for path := range observed {
 			name := filepath.Base(path)
 			if filepath.Dir(path) != w.folder || (!listed[name] && !w.evicted(name)) {
-				delete(imported, path)
+				delete(observed, path)
 				changed = true
 			}
 		}
 		if changed {
-			w.saveImported()
+			w.saveObserved()
 		}
 	}
+	// Load the ownership index lazily after the quiet period, once per
+	// scan. Every actual update still checks ownership under the store lock.
+	batch := &watchScan{}
 	for _, name := range names {
-		w.schedule(name)
+		w.scheduleFile(name, batch)
 	}
 }
 
@@ -348,81 +364,141 @@ func (w *FolderWatcher) handleEvent(ev watchEvent) {
 	if filepath.Dir(path) != w.folder {
 		return
 	}
-	if name := filepath.Base(path); isWatchCandidate(name) {
-		w.schedule(name)
+	name := filepath.Base(path)
+	if !isWatchCandidate(name) {
+		return
+	}
+	// Recompute the sorted admission set at the limit. Deleting one file
+	// can admit a previously skipped file without a new event for it.
+	if (w.truncated && ev.Kind == watchRemoved) || (!w.files[name] && len(w.files) >= maxWatchFolderFiles) {
+		w.rescanFiles()
+		return
+	}
+	if !w.files[name] {
+		if ev.Kind == watchRemoved {
+			return
+		}
+		w.files[name] = true
+	}
+	w.scheduleFile(name, nil)
+	// A numbered copy depends on whether its unnumbered original exists.
+	// Only revisit siblings of this file, without scanning the directory.
+	original := strings.TrimSuffix(name, filepath.Ext(name))
+	for other := range w.files {
+		if !strings.HasPrefix(other, original+" ") {
+			continue
+		}
+		base := strings.TrimSuffix(other, filepath.Ext(other))
+		if match := numberedCopyPattern.FindStringSubmatch(base); match != nil && match[1] == original {
+			w.scheduleFile(other, nil)
+		}
 	}
 }
 
-// schedule (re)starts name's quiet period.
-func (w *FolderWatcher) schedule(name string) {
-	if stop, ok := w.timers[name]; ok {
-		stop()
+// An expired callback can already be queued when Stop runs. Pointer identity
+// distinguishes it from a later edit or a file in a newly selected folder.
+type watchTimer struct {
+	name  string
+	stop  func() bool
+	batch *watchScan
+}
+
+type watchScan struct {
+	owners map[string]storage.WatchedTunnel
+}
+
+func (w *FolderWatcher) scheduleFile(name string, batch *watchScan) {
+	if previous := w.timers[name]; previous != nil {
+		previous.stop()
 	}
+	item := &watchTimer{name: name, batch: batch}
 	done := w.done
-	w.timers[name] = w.after(w.quiet, func() {
+	item.stop = w.after(w.quiet, func() {
 		select {
-		case w.settled <- name:
+		case w.settled <- item:
 		case <-done:
 		}
 	})
+	w.timers[name] = item
 }
 
 func (w *FolderWatcher) stopTimers() {
-	for name, stop := range w.timers {
-		stop()
+	for name, timer := range w.timers {
+		timer.stop()
 		delete(w.timers, name)
 	}
 }
 
-// settle applies a file whose quiet period ended.
-func (w *FolderWatcher) settle(name string) {
-	delete(w.timers, name)
-	// While the folder is missing (unmounted, removed) a file's absence
-	// says nothing about the user deleting it, so nothing is applied.
+func (w *FolderWatcher) settle(item *watchTimer) {
+	if item == nil || w.timers[item.name] != item {
+		return
+	}
+	delete(w.timers, item.name)
 	if w.present {
-		w.applyName(name)
+		w.applyName(item.name, item.batch)
 	}
 	if w.onSettled != nil {
-		w.onSettled(name)
+		w.onSettled(item.name)
 	}
 }
 
 func (w *FolderWatcher) retryWaiting() {
+	if !w.present {
+		return
+	}
+	batch := &watchScan{}
 	for name, issue := range w.issues {
-		if issue.State == WatchStatePending {
-			w.applyName(name)
+		if issue.State == WatchStatePending && w.timers[name] == nil {
+			w.applyName(name, batch)
 		}
 	}
 }
 
-func (w *FolderWatcher) applyName(name string) {
+func (w *FolderWatcher) stopped() bool {
+	select {
+	case <-w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *FolderWatcher) applyName(name string, batch *watchScan) {
+	if w.stopped() {
+		return
+	}
 	path := filepath.Join(w.folder, name)
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		if _, rootErr := os.Stat(w.folder); errors.Is(rootErr, fs.ErrNotExist) {
+			w.reload(w.folder)
+			return
+		}
 		// Deleting a file keeps its tunnel. Forget the import so the same
 		// file added again is imported again.
+		delete(w.files, name)
 		delete(w.issues, name)
-		if imported := w.importedState(); imported[path] != "" && !w.evicted(name) {
-			delete(imported, path)
-			w.saveImported()
+		if observed := w.observedState(); observed[path] != "" && !w.evicted(name) {
+			delete(observed, path)
+			w.saveObserved()
 		}
 		return
 	}
-	issue, sum := w.applyFile(path)
+	issue, sum := w.applyFile(path, batch)
 	issue.File = name
 	switch issue.State {
 	case watchStateApplied:
 		delete(w.issues, name)
 	case watchStateRetry:
-		w.schedule(name)
+		w.scheduleFile(name, nil)
 	default:
 		if prev, ok := w.issues[name]; !ok || prev != issue {
 			slog.Warn("watch folder: file not applied", "file", name, "state", issue.State, "tunnel", issue.Tunnel, "error", issue.Error)
 		}
 		w.issues[name] = issue
 	}
-	if imported := w.importedState(); sum != "" && imported[path] != sum {
-		imported[path] = sum
-		w.saveImported()
+	if observed := w.observedState(); sum != "" && observed[path] != sum {
+		observed[path] = sum
+		w.saveObserved()
 	}
 }
 
@@ -435,8 +511,9 @@ func (w *FolderWatcher) evicted(name string) bool {
 }
 
 // applyFile imports, updates or adopts the tunnel for one settled file. It
-// returns the outcome and, when the content counts as imported, its hash.
-func (w *FolderWatcher) applyFile(path string) (WatchFileStatus, string) {
+// returns the last valid version observed for this path. The sidecar
+// separately records the version actually applied to a managed tunnel.
+func (w *FolderWatcher) applyFile(path string, batch *watchScan) (WatchFileStatus, string) {
 	ext := filepath.Ext(path)
 	base := strings.TrimSuffix(filepath.Base(path), ext)
 	if isSyncConflictCopy(base, func(original string) bool {
@@ -449,44 +526,69 @@ func (w *FolderWatcher) applyFile(path string) (WatchFileStatus, string) {
 	if err != nil {
 		return WatchFileStatus{State: WatchStateReadError, Error: err.Error()}, ""
 	}
+	// A read on remote storage can finish after the GUI has shut down.
+	if w.stopped() {
+		return WatchFileStatus{State: watchStateApplied}, ""
+	}
 	digest := sha256.Sum256(data)
 	sum := hex.EncodeToString(digest[:])
 	content := string(data)
 	store := w.service.tunnelStore
 
-	owners, err := store.WatchedTunnels()
-	if err != nil {
-		return WatchFileStatus{State: WatchStateReadError, Error: err.Error()}, ""
+	if batch == nil {
+		batch = &watchScan{}
 	}
+	if batch.owners == nil {
+		batch.owners, err = store.WatchedTunnels()
+		if err != nil {
+			return WatchFileStatus{State: WatchStateReadError, Error: err.Error()}, ""
+		}
+	}
+	owners := batch.owners
 	if owner, ok := owners[path]; ok {
 		if owner.SHA256 == sum {
 			return WatchFileStatus{State: watchStateApplied}, sum
 		}
-		if _, err := storage.ParseValidConfig(content); err != nil {
+		cfg, err := storage.ParseValidConfig(content)
+		if err != nil {
 			return WatchFileStatus{State: WatchStateInvalid, Tunnel: owner.Name, Error: err.Error()}, ""
 		}
-		// Same rule as editing in the app: a connected (or reconnecting)
-		// tunnel is not rewritten under the helper. ObserveActive retries
-		// once it is down; an unreachable helper also waits.
+		// Register before querying. If a disconnect arrives while the
+		// reply is in flight, the coalesced retry runs after publication.
+		w.statusMu.Lock()
+		if !slices.Contains(w.waiting, owner.Name) {
+			w.waiting = append(w.waiting, owner.Name)
+		}
+		w.statusMu.Unlock()
 		active, err := w.service.isActiveTunnel(owner.Name)
 		if err != nil || active {
 			issue := WatchFileStatus{State: WatchStatePending, Tunnel: owner.Name}
 			if err != nil {
 				issue.Error = err.Error()
 			}
-			return issue, ""
+			// A subsequent deletion must also suppress this deferred
+			// version, even after an app restart.
+			return issue, sum
 		}
-		if err := store.UpdateWatched(owner.Name, content, path, sum); err != nil {
-			if errors.Is(err, storage.ErrNotWatched) {
-				return WatchFileStatus{State: watchStateRetry}, ""
+		if w.stopped() {
+			return WatchFileStatus{State: watchStateApplied}, ""
+		}
+		cfg.Name = owner.Name
+		if err := w.service.commitEdit(cfg, path, sum); err != nil {
+			switch {
+			case errors.Is(err, errProfileInUse):
+				return WatchFileStatus{State: WatchStatePending, Tunnel: owner.Name}, sum
+			case errors.Is(err, storage.ErrNotWatched), errors.Is(err, storage.ErrEditChanged):
+				return WatchFileStatus{State: watchStateRetry}, sum
+			default:
+				return WatchFileStatus{State: WatchStateReadError, Tunnel: owner.Name, Error: err.Error()}, sum
 			}
-			return WatchFileStatus{State: WatchStateReadError, Tunnel: owner.Name, Error: err.Error()}, ""
 		}
 		slog.Info("watch folder: updated tunnel", "tunnel", owner.Name, "file", filepath.Base(path))
 		return WatchFileStatus{State: watchStateApplied}, sum
 	}
 
-	if w.importedState()[path] == sum {
+	if w.observedState()[path] == sum {
 		return WatchFileStatus{State: WatchStateRemoved}, sum
 	}
 	if _, err := storage.ParseValidConfig(content); err != nil {
@@ -532,20 +634,20 @@ func (w *FolderWatcher) existingTunnel(name string) (string, error) {
 	return "", nil
 }
 
-func (w *FolderWatcher) importedState() map[string]string {
-	if w.imported == nil {
-		imported, err := w.state.Load()
+func (w *FolderWatcher) observedState() map[string]string {
+	if w.observed == nil {
+		observed, err := w.state.Load()
 		if err != nil {
 			slog.Warn("watch folder: cannot read state", "error", err)
-			imported = map[string]string{}
+			observed = map[string]string{}
 		}
-		w.imported = imported
+		w.observed = observed
 	}
-	return w.imported
+	return w.observed
 }
 
-func (w *FolderWatcher) saveImported() {
-	if err := w.state.Save(w.imported); err != nil {
+func (w *FolderWatcher) saveObserved() {
+	if err := w.state.Save(w.observed); err != nil {
 		slog.Warn("watch folder: cannot save state", "error", err)
 	}
 }

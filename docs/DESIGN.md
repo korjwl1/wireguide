@@ -736,17 +736,38 @@ exits after its idle grace period.
 5. After 10 s of continuous outage it emits one `critical_error` asking the
    user to reopen WireGuide.
 
+### Watch folder and saved profile edits
+
+The GUI reads a selected folder after a quiet period. Only the current timer
+for each name can apply a file. Initial scans and live events select the first
+256 regular configuration files in sorted order. A scan shares one index of
+managed profiles. The sidecar records the applied file hash, while
+`watch_folder.json` remembers the last valid version seen, including a
+deferred edit. A missing owner with the same observed version means the
+user deleted the tunnel. A later content change can import it again.
+
+The GUI stages private files in the profile directory as the user. The
+helper checks active and wanted tunnels under `connectMu`, validates the
+original profile and sidecar under the cross-process store lock and promotes
+the staged files by rename. The helper never opens the external watch path.
+A concurrent notes edit causes a fresh sidecar to be prepared. An older
+helper cannot commit a guarded edit, so the GUI keeps the original and asks
+for a restart. A connect from the GUI or CLI checks the saved config again
+under the same lock. The automation path also loads it there.
+
 ## IPC Protocol
 
 JSON-RPC 2.0 over a Unix domain socket (macOS/Linux; permissions `0600`, peer UID verified via `SO_PEERCRED`/`LOCAL_PEERCRED`) or a named pipe (Windows; the pipe's ACL is scoped to the launching user's SID and each connection's peer SID is verified — issue #20).
 
 **Versioning** (`internal/ipc/protocol.go`): `PingResponse.Version` is
-`"major.minor"`, currently `1.9`. A different major aborts the handshake;
+`"major.minor"`, currently `1.10`. A different major aborts the handshake;
 minors are additive. Minor history: 1 `Request.Transient`, RequestQuit/quit;
 2 `GUIAttached`; 3 `WantedTunnels`; 4 `Tunnel.Delete`; 5 tunnel backend
 selection; 6 `AutomationTunnelDecision.Blocked`; 7
 `ConnectionStatus.CounterEpoch`; 8 `ErrCodeNotConnected` (-32001) for
 disconnecting a tunnel that is not connected; 9 `event.network_changed`.
+Minor 10 adds `Tunnel.CommitEdit`, `ConnectRequest.CheckStored` and
+`wanted_tunnels` in status and active tunnel responses.
 
 `PingResponse` carries `version`, `app_version`, `pid`, `gui_attached` and
 `wanted_tunnels` (pending restore/backoff, visible to the CLI even with no
@@ -769,6 +790,7 @@ of such a connection at Debug.
 | `Helper.RequestQuit` | CLI->Helper | Ask the helper to shut the app down (`wireguide ctl stop`) |
 | `Tunnel.Connect` | GUI->Helper | Start VPN tunnel (`ConnectRequest`) |
 | `Tunnel.Disconnect` | GUI->Helper | Stop tunnel (`DisconnectRequest`, optional `TunnelName`) |
+| `Tunnel.CommitEdit` | GUI->Helper | Publish a staged profile edit under `connectMu` when no transport or recovery intent owns it |
 | `Tunnel.Rename` | GUI->Helper | Rename tunnel (`RenameRequest`) — atomic update under `connectMu` |
 | `Tunnel.Delete` | GUI/CLI->Helper | Delete a saved tunnel under `connectMu` (`DeleteRequest`); see [profile and event ownership](#review-follow-up-profile-and-event-ownership-2026-10-15) |
 | `Tunnel.Status` | GUI->Helper | Connection state + stats |
