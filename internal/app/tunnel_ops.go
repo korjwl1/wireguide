@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -273,7 +272,7 @@ func (s *TunnelService) isActiveTunnel(name string) (bool, error) {
 	if err := s.call(ipc.MethodActiveTunnels, nil, &resp); err != nil {
 		return false, err
 	}
-	return slices.Contains(resp.Names, name) || slices.Contains(resp.WantedTunnels, name), nil
+	return resp.InUse(name), nil
 }
 
 // ProfileMutationResult reports a committed profile change whose auxiliary

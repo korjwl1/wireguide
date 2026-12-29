@@ -1,6 +1,8 @@
 package ipc
 
 import (
+	"slices"
+
 	"github.com/korjwl1/wireguide/internal/automation"
 	"github.com/korjwl1/wireguide/internal/domain"
 )
@@ -107,10 +109,20 @@ type DeleteRequest struct {
 	Disconnect bool   `json:"disconnect,omitempty"`
 }
 
-// ActiveTunnelsResponse lists all currently active tunnel names.
+// ActiveTunnelsRequest is optional. When AwaitIdle is in use, repeat the
+// next status even if a short connection ends between two broadcasts.
+type ActiveTunnelsRequest struct {
+	AwaitIdle string `json:"await_idle,omitempty"`
+}
+
+// ActiveTunnelsResponse lists live transitions and retained connection intent.
 type ActiveTunnelsResponse struct {
 	Names         []string `json:"names"`
 	WantedTunnels []string `json:"wanted_tunnels,omitempty"`
+}
+
+func (r ActiveTunnelsResponse) InUse(name string) bool {
+	return slices.Contains(r.Names, name) || slices.Contains(r.WantedTunnels, name)
 }
 
 // CommitEditResponse distinguishes a deferral from a concurrent edit.

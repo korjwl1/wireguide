@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/korjwl1/wireguide/internal/ipc"
 	"github.com/korjwl1/wireguide/internal/storage"
 )
 
@@ -95,7 +96,8 @@ type FolderWatcher struct {
 
 	statusMu sync.Mutex
 	status   WatchFolderStatus
-	waiting  []string // tunnels whose update waits for a disconnect
+	waiting  []string        // tunnels whose update waits for a disconnect
+	idle     map[string]bool // observed idle while waiting, coalesced until retry
 
 	// Owned by the Run goroutine.
 	done      <-chan struct{}
@@ -152,15 +154,18 @@ func (w *FolderWatcher) Rescan() {
 	}
 }
 
-// ObserveActive is fed the helper's active tunnel set. When a tunnel whose
-// update was waiting for a disconnect is no longer active, Run retries it.
+// ObserveActive receives live and wanted names. Only retry profiles that
+// became idle, so unrelated active profiles do not request extra samples.
 func (w *FolderWatcher) ObserveActive(active []string) {
 	w.statusMu.Lock()
 	retry := false
 	for _, name := range w.waiting {
 		if !slices.Contains(active, name) {
+			if w.idle == nil {
+				w.idle = make(map[string]bool)
+			}
+			w.idle[name] = true
 			retry = true
-			break
 		}
 	}
 	w.statusMu.Unlock()
@@ -464,12 +469,16 @@ func (w *FolderWatcher) settle(item *watchTimer) {
 }
 
 func (w *FolderWatcher) retryWaiting() {
+	w.statusMu.Lock()
+	idle := w.idle
+	w.idle = nil
+	w.statusMu.Unlock()
 	if !w.present {
 		return
 	}
 	batch := &watchScan{}
 	for name, issue := range w.issues {
-		if issue.State == WatchStatePending && w.timers[name] == nil {
+		if issue.State == WatchStatePending && idle[issue.Tunnel] && w.timers[name] == nil {
 			w.applyName(name, batch)
 		}
 	}
@@ -578,8 +587,10 @@ func (w *FolderWatcher) applyFile(path string, batch *watchScan) (WatchFileStatu
 			w.waiting = append(w.waiting, owner.Name)
 		}
 		w.statusMu.Unlock()
-		active, err := w.service.isActiveTunnel(owner.Name)
-		if err != nil || active {
+		var active ipc.ActiveTunnelsResponse
+		req := ipc.ActiveTunnelsRequest{AwaitIdle: owner.Name}
+		err = w.service.call(ipc.MethodActiveTunnels, req, &active)
+		if err != nil || active.InUse(owner.Name) {
 			issue := WatchFileStatus{State: WatchStatePending, Tunnel: owner.Name}
 			if err != nil {
 				issue.Error = err.Error()

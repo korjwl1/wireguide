@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -77,5 +78,48 @@ func TestProfileEditWaitsForConnectionAndRecovery(t *testing.T) {
 	request, _ := json.Marshal(ipc.ConnectRequest{Config: original, CheckStored: true})
 	if _, err := h.handleConnect(request); err == nil || !strings.Contains(err.Error(), "profile changed") {
 		t.Fatalf("stale connect result: %v", err)
+	}
+}
+
+// Both transitions can fit between two event-loop ticks. The helper's
+// idle status is then byte-identical to the last one the GUI received.
+func TestDeferredProfileGetsIdleStatusAfterShortConnection(t *testing.T) {
+	for _, operation := range []string{"precheck", "commit", "list"} {
+		t.Run(operation, func(t *testing.T) {
+			h := newPendingTestHelper(t, "alpha")
+			last := h.nextStatusJSON(nil)
+			if last == nil || h.nextStatusJSON(last) != nil {
+				t.Fatal("unchanged status should be suppressed")
+			}
+			h.pendingDesired["alpha"] = struct{}{}
+			switch operation {
+			case "precheck":
+				_, err := h.handleActiveTunnels(json.RawMessage(`{"await_idle":"alpha"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "commit":
+				result, err := h.handleCommitEdit(json.RawMessage(`{"name":"alpha","watch_file":"alpha.conf"}`))
+				if err != nil || result != (ipc.CommitEditResponse{Busy: true}) {
+					t.Fatalf("deferred edit: %v, %v", result, err)
+				}
+			case "list":
+				if _, err := h.handleActiveTunnels(nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			delete(h.pendingDesired, "alpha")
+			got := h.nextStatusJSON(last)
+			if operation == "list" {
+				if got != nil {
+					t.Fatal("ordinary list query forced an event")
+				}
+			} else if !bytes.Equal(got, last) {
+				t.Fatal("missing idle status for a deferred profile")
+			}
+			if h.nextStatusJSON(last) != nil {
+				t.Fatal("idle notification repeated without another request")
+			}
+		})
 	}
 }

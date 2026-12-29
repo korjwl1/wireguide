@@ -29,9 +29,10 @@ type watchFixture struct {
 	folder  string
 	stopped int // timers stopped by a newer event for the same file
 
-	mu          sync.Mutex
-	active      []string
-	beforeReply func()
+	mu           sync.Mutex
+	active       []string
+	idleRequests []string
+	beforeReply  func()
 }
 
 func newWatchFixture(t *testing.T) *watchFixture {
@@ -54,8 +55,13 @@ func newWatchFixture(t *testing.T) *watchFixture {
 	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) {
 		return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil
 	})
-	server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) {
+	server.Handle(ipc.MethodActiveTunnels, func(raw json.RawMessage) (interface{}, error) {
+		var req ipc.ActiveTunnelsRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
 		f.mu.Lock()
+		f.idleRequests = append(f.idleRequests, req.AwaitIdle)
 		names := slices.Clone(f.active)
 		fn := f.beforeReply
 		f.beforeReply = nil

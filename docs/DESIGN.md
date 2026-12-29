@@ -776,16 +776,21 @@ exits after its idle grace period.
 
 The GUI reads a selected folder after a quiet period. Only the current timer
 for each name can apply a file. Initial scans and live events select the first
-256 regular configuration files in sorted order. A scan shares one index of
-managed profiles. The sidecar records the applied file hash, while
-`watch_folder.json` remembers the last valid version seen, including a
-deferred edit. A missing owner with the same observed version means the
+256 regular configuration files in sorted order. Each scan or burst of
+events shares one index of managed profiles. The sidecar records the applied
+file hash. The `watch_folder.json` file remembers the last valid version seen,
+including a deferred edit. A missing owner with the same observed version means the
 user deleted the tunnel. A later content change can import it again.
 
 The GUI stages private files in the profile directory as the user. The
 helper checks active and wanted tunnels under `connectMu`, validates the
 original profile and sidecar under the cross-process store lock and promotes
 the staged files by rename. The helper never opens the external watch path.
+When a watched update has to wait, the helper sends the next status sample
+even if unchanged. This covers a connection starting and ending between
+broadcasts without adding a polling loop. An ordinary list request does not
+trigger a repeat. The GUI retries only the profiles reported idle.
+
 A concurrent notes edit causes a fresh sidecar to be prepared. An older
 helper cannot commit a guarded edit, so the GUI keeps the original and asks
 for a restart. A connect from the GUI or CLI checks the saved config again
@@ -803,7 +808,9 @@ selection; 6 `AutomationTunnelDecision.Blocked`; 7
 `ConnectionStatus.CounterEpoch`; 8 `ErrCodeNotConnected` (-32001) for
 disconnecting a tunnel that is not connected; 9 `event.network_changed`.
 Minor 10 adds `Tunnel.CommitEdit`, `ConnectRequest.CheckStored` and
-`wanted_tunnels` in status and active tunnel responses.
+`wanted_tunnels` in status and active tunnel responses. An active tunnel
+query can optionally pass `await_idle` to request the next status sample
+when that profile is still in use.
 
 `PingResponse` carries `version`, `app_version`, `pid`, `gui_attached` and
 `wanted_tunnels` (pending restore/backoff, visible to the CLI even with no
@@ -864,7 +871,8 @@ of such a connection at Debug.
 | `DeleteRequest` | `Tunnel.Delete` | `TunnelName`, `Disconnect` (CLI: tear down first instead of rejecting an active tunnel) |
 | `PingResponse` | `Helper.Ping` | `Version`, `AppVersion`, `PID`, `GUIAttached`, `WantedTunnels` |
 | `SetTunnelBackendRequest` | `Network.SetTunnelBackend` | `Backend string` |
-| `ActiveTunnelsResponse` | `Tunnel.ActiveTunnels` | `Names []string` |
+| `ActiveTunnelsRequest` | `Tunnel.ActiveTunnels` | Optional `AwaitIdle string` for a watched edit |
+| `ActiveTunnelsResponse` | `Tunnel.ActiveTunnels` | `Names []string`, `WantedTunnels []string` |
 | `SetPinInterfaceRequest` | `Network.SetPinInterface` | `Enabled bool` |
 | `SetHealthCheckRequest` | `Monitor.SetHealthCheck` | `Enabled bool` |
 | `SetLogLevelRequest` | `Helper.SetLogLevel` | `Level string` |

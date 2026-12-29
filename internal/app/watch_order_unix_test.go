@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -221,5 +222,33 @@ func TestWatchEventBurstSharesOnlyAnUnreadIndex(t *testing.T) {
 	f.flush()
 	if f.dns("one") != "3.3.3.3" || f.dns("two") != "2.2.2.2" {
 		t.Fatal("a queued profile kept stale data")
+	}
+}
+
+func TestWatchFolderRetriesOnlyNewlyIdleProfiles(t *testing.T) {
+	f := newWatchFixture(t)
+	f.start()
+	f.write("a.conf", watchConf("1.1.1.1"))
+	f.write("b.conf", watchConf("2.2.2.2"))
+	f.flush()
+	f.setActive("a", "b")
+	f.write("a.conf", watchConf("9.9.9.9"))
+	f.write("b.conf", watchConf("8.8.8.8"))
+	f.flush()
+	f.setActive("b")
+	f.watcher.ObserveActive([]string{"b"})
+	select {
+	case <-f.watcher.retryCh:
+		f.watcher.retryWaiting()
+	default:
+		t.Fatal("missed transition to idle")
+	}
+	if f.dns("a") != "9.9.9.9" || f.dns("b") != "2.2.2.2" {
+		t.Fatal("incorrect profile update")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !slices.Equal(f.idleRequests, []string{"a", "b", "a"}) {
+		t.Fatalf("unnecessary idle requests: %v", f.idleRequests)
 	}
 }

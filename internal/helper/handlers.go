@@ -137,7 +137,21 @@ func (h *Helper) handleActiveName(params json.RawMessage) (interface{}, error) {
 }
 
 func (h *Helper) handleActiveTunnels(params json.RawMessage) (interface{}, error) {
-	return ipc.ActiveTunnelsResponse{Names: h.manager.ActiveTunnels(), WantedTunnels: h.wantedTunnelNames()}, nil
+	var req ipc.ActiveTunnelsRequest
+	if len(params) != 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+	}
+	active := h.activeProfiles()
+	if req.AwaitIdle != "" && active.InUse(req.AwaitIdle) {
+		h.repeatStatus.Store(true)
+	}
+	return active, nil
+}
+
+func (h *Helper) activeProfiles() ipc.ActiveTunnelsResponse {
+	return ipc.ActiveTunnelsResponse{Names: h.manager.ActiveTunnels(), WantedTunnels: h.wantedTunnelNames()}
 }
 
 func (h *Helper) handleSetKillSwitch(params json.RawMessage) (interface{}, error) {

@@ -37,7 +37,8 @@ import (
 // Minor 9 adds event.network_changed. An older helper never sends it; the
 // GUI then only misses this one rescan trigger.
 // Minor 10 adds Tunnel.CommitEdit, ConnectRequest.CheckStored and optional
-// wanted_tunnels in active/status responses for deferred profile edits.
+// wanted_tunnels in active/status responses. ActiveTunnels accepts an
+// optional await_idle name for a deferred watch-folder edit.
 const (
 	ProtocolMajor = 1
 	ProtocolMinor = 10

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/korjwl1/wireguide/internal/domain"
 	"github.com/korjwl1/wireguide/internal/ipc"
@@ -160,7 +159,10 @@ func (h *Helper) handleCommitEdit(params json.RawMessage) (interface{}, error) {
 		return nil, fmt.Errorf("update: helper has no user tunnel store")
 	}
 	h.registerPendingRestore()
-	if slices.Contains(h.manager.ActiveTunnels(), edit.Name) || slices.Contains(h.wantedTunnelNames(), edit.Name) {
+	if h.activeProfiles().InUse(edit.Name) {
+		if edit.WatchFile != "" {
+			h.repeatStatus.Store(true)
+		}
 		return ipc.CommitEditResponse{Busy: true}, nil
 	}
 	err := h.userTunnelStore.CommitEdit(edit)

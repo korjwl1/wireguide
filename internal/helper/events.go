@@ -326,12 +326,7 @@ func (h *Helper) eventLoop() {
 				lastJSON = nil // force next broadcast (post-resubscribe) to fire
 				continue
 			}
-			status := h.statusDTO()
-			currentJSON, err := json.Marshal(status)
-			if err != nil {
-				continue
-			}
-			if !bytes.Equal(lastJSON, currentJSON) {
+			if currentJSON := h.nextStatusJSON(lastJSON); currentJSON != nil {
 				lastJSON = currentJSON
 				// Pass the bytes the diff already produced — RawMessage
 				// embeds as-is, avoiding a second marshal of the same
@@ -340,4 +335,15 @@ func (h *Helper) eventLoop() {
 			}
 		}
 	}
+}
+
+func (h *Helper) nextStatusJSON(lastJSON []byte) []byte {
+	// Consume the request before sampling. A deferral during this call
+	// then stays armed for the following tick. Multiple files coalesce.
+	repeat := h.repeatStatus.Swap(false)
+	currentJSON, err := json.Marshal(h.statusDTO())
+	if err != nil || (!repeat && bytes.Equal(lastJSON, currentJSON)) {
+		return nil
+	}
+	return currentJSON
 }

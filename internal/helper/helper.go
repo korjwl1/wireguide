@@ -59,12 +59,13 @@ func startupGraceFor(activated bool) time.Duration {
 
 // Helper holds the helper process state.
 type Helper struct {
-	server      *ipc.Server
-	activated   bool
-	guiSeen     atomic.Bool
-	guiSeenCh   chan struct{}
-	guiSeenOnce sync.Once
-	armedGrace  time.Duration
+	server       *ipc.Server
+	activated    bool
+	guiSeen      atomic.Bool
+	repeatStatus atomic.Bool // one status sample requested by a deferred watch-folder edit
+	guiSeenCh    chan struct{}
+	guiSeenOnce  sync.Once
+	armedGrace   time.Duration
 	// Startup restore owns a lifetime lease until its first attempts finish.
 	// Guarded by mu; connect rollback and pending registration are separate.
 	restoreInProgress bool
