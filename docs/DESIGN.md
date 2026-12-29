@@ -545,7 +545,28 @@ The check is skipped for 90 s after a wake and while the network detector
 reports no primary interface. Age is measured from the later of the last
 handshake and the last wake, so time asleep never counts as a dead peer.
 
+For a connected tunnel with no handshake, the grace period starts when
+the monitor first observes traffic (`TxBytes > 0`) in the current session,
+or at the last wake if later. An idle tunnel gets the full grace period when
+it first sends a packet. Unanswered handshake initiations count as traffic.
+Because each such reconnect "succeeds" without proving the peer is reachable,
+the threshold doubles per attempt from 3 to at most 48 minutes. A completed
+handshake or a disconnect resets it.
+
 Recommended only with `PersistentKeepalive` — without it, idle tunnels exceed the threshold naturally.
+
+Each tunnel can override the global setting: `health_check` in
+`<name>.meta.json` is `on` or `off`, and absent means follow the setting. The
+helper reads the override only for stale candidates and rechecks it before
+teardown. A change applies without reconnecting and needs no IPC. Because an override can turn the
+check on for one tunnel, the pass also runs while the global setting is off.
+The wake and offline pauses apply to overridden tunnels too.
+
+Before disconnecting, the monitor confirms that the same session is still
+stale, online, and eligible, including after waiting for firewall suspension.
+The manager checks the session epoch while claiming the disconnect. Once
+that teardown succeeds the retry finishes recovery even if the user turns
+off future health checks. An explicit disconnect still cancels recovery.
 
 ### Ping Health (per tunnel, optional)
 

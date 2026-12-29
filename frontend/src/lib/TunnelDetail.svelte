@@ -7,6 +7,7 @@
   import { errText } from './errors.js';
   import { createFieldWriter } from './field-writer.js';
   import { createEventDispatcher, tick, onDestroy } from 'svelte';
+  import HealthCheckOverride from './HealthCheckOverride.svelte';
   import AutomationEditor from './AutomationEditor.svelte';
   import PingHealthSettings from './PingHealthSettings.svelte';
   import { parseDnsEntries, dnsChip } from './dns-mode.js';
@@ -615,6 +616,7 @@
 
     {#key $selectedTunnel.name}
       <PingHealthSettings {TunnelService} tunnelName={$selectedTunnel.name} />
+      <HealthCheckOverride {TunnelService} tunnelName={$selectedTunnel.name} />
     {/key}
 
     <!-- SECONDARY ACTIONS: 4-up icon button grid -->

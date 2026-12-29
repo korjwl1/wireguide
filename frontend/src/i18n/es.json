@@ -102,7 +102,12 @@
     "dns_chip_search": "DNS: solo dominios de búsqueda",
     "dns_chip_global_hint": "Esta configuración pide que los servidores DNS del túnel sustituyan al DNS del sistema mientras está conectado, de modo que todas las resoluciones de nombres se envían a ellos.",
     "dns_chip_split_hint": "Esta configuración pide que solo estos dominios se envíen a los servidores DNS del túnel, mientras el DNS del sistema responde a todo lo demás. Compatible con macOS y con Linux con systemd-resolved; en Windows, la conexión falla.",
-    "dns_chip_search_hint": "Esta configuración define dominios de búsqueda, pero ningún servidor DNS. Pide que se mantengan los servidores DNS del sistema y que cambien los dominios de búsqueda del sistema mientras está conectado. Los dominios de búsqueda se aplican en macOS y Linux; Windows los ignora."
+    "dns_chip_search_hint": "Esta configuración define dominios de búsqueda, pero ningún servidor DNS. Pide que se mantengan los servidores DNS del sistema y que cambien los dominios de búsqueda del sistema mientras está conectado. Los dominios de búsqueda se aplican en macOS y Linux; Windows los ignora.",
+    "health_check_override": "Comprobación de estado del handshake",
+    "health_check_inherit": "Usar Ajustes",
+    "health_check_on": "Activada",
+    "health_check_off": "Desactivada",
+    "health_check_override_hint": "Sustituye la comprobación de estado de Ajustes solo para este túnel. Reconecta el túnel cuando su handshake queda obsoleto (180 segundos). El tiempo en suspensión no cuenta (la comprobación se pausa 90 segundos tras la reactivación y, en macOS, mientras no hay conexión)."
   },
   "import": {
     "zip_result_title": "Resultados de la importación",

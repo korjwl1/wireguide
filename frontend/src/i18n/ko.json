@@ -102,7 +102,12 @@
     "dns_chip_search": "DNS: 검색 도메인만",
     "dns_chip_global_hint": "이 설정은 연결된 동안 터널의 DNS 서버가 시스템 DNS를 대체하도록 요청하므로 모든 이름 조회가 터널 DNS로 전달됩니다.",
     "dns_chip_split_hint": "이 설정은 지정한 도메인만 터널의 DNS 서버로 보내고 나머지는 시스템 DNS가 응답하도록 요청합니다. macOS와 systemd-resolved를 사용하는 Linux에서 지원하며, Windows에서는 연결이 실패합니다.",
-    "dns_chip_search_hint": "이 설정은 검색 도메인만 지정하고 DNS 서버는 지정하지 않습니다. 시스템 DNS 서버는 유지하고 연결 중에는 시스템 검색 도메인을 변경하도록 요청합니다. 검색 도메인은 macOS와 Linux에서 적용되며 Windows에서는 무시됩니다."
+    "dns_chip_search_hint": "이 설정은 검색 도메인만 지정하고 DNS 서버는 지정하지 않습니다. 시스템 DNS 서버는 유지하고 연결 중에는 시스템 검색 도메인을 변경하도록 요청합니다. 검색 도메인은 macOS와 Linux에서 적용되며 Windows에서는 무시됩니다.",
+    "health_check_override": "핸드셰이크 상태 점검",
+    "health_check_inherit": "설정 따르기",
+    "health_check_on": "켜기",
+    "health_check_off": "끄기",
+    "health_check_override_hint": "이 터널에만 설정의 상태 점검을 덮어씁니다. 핸드셰이크가 180초 이상 오래되면 터널을 다시 연결합니다. 잠자기 시간은 포함되지 않습니다(깨어난 후 90초 동안과 macOS에서 오프라인인 동안 확인을 일시 중지)."
   },
   "import": {
     "zip_result_title": "가져오기 결과",
