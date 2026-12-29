@@ -13,9 +13,8 @@ import (
 )
 
 // utunSocketBufferTarget is the SO_SNDBUF/SO_RCVBUF size requested for the
-// utun control socket. 8 MiB equals the default kern.ipc.maxsockbuf on
-// macOS; a request above that limit fails with ENOBUFS, so
-// tuneUtunSocketBuffers halves the request until the kernel accepts it.
+// utun control socket. The effective limit varies with the system's
+// kern.ipc.maxsockbuf and available kernel resources.
 const utunSocketBufferTarget = 8 << 20
 
 // utunSocketBufferFloor stops the halving: below 256 KiB the request is
@@ -29,8 +28,8 @@ const utunSocketBufferFloor = 256 << 10
 // drops that packet and the rest of the batch. Under sustained load the
 // drops make TCP back off far below link speed.
 //
-// One Write call sleeps at most utunENOBUFSMaxRetries times, so it adds at
-// most ~4 ms (plus timer slack) before giving up and dropping as before.
+// One Write call requests at most 20 delays of 200 µs each. The scheduled
+// delays total 4 ms. Timer and scheduler latency can extend the elapsed time.
 // 200 µs is long enough for the stack to drain a few dozen packets at
 // 1 Gb/s and short next to TCP's minimum RTO. While one peer's receive
 // goroutine waits, its inbound queue (1024 elements) holds the arriving
@@ -49,8 +48,8 @@ func wrapPlatformTUN(dev tun.Device, ifaceName string) tun.Device {
 }
 
 // tuneUtunSocketBuffers raises SO_SNDBUF and SO_RCVBUF on the utun control
-// socket and logs the sizes the kernel reports afterwards. It never lowers
-// a buffer that is already larger than the target.
+// socket and logs the sizes the kernel reports afterwards. A rejected
+// request must not result in a smaller buffer.
 func tuneUtunSocketBuffers(dev tun.Device, ifaceName string) {
 	f := dev.File()
 	if f == nil {
@@ -85,22 +84,28 @@ func tuneUtunSocketBuffers(dev tun.Device, ifaceName string) {
 	slog.Debug("utun socket buffers", attrs...)
 }
 
-// raiseSocketBuffer sets opt to target, halving the request while the
-// kernel rejects it, and leaves the buffer alone when it is already at
-// least target. It returns the last setsockopt error when no size was
-// accepted.
+// Only attempt a raise when we know how much space is already reserved.
 func raiseSocketBuffer(fd, opt, target int) error {
-	if cur, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, opt); err == nil && cur >= target {
-		return nil
+	current, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, opt)
+	if err != nil {
+		return err
 	}
-	var lastErr error
-	for size := target; size >= utunSocketBufferFloor; size /= 2 {
-		lastErr = unix.SetsockoptInt(fd, unix.SOL_SOCKET, opt, size)
-		if lastErr == nil {
-			return nil
+	return growSocketBuffer(current, target, func(size int) error {
+		return unix.SetsockoptInt(fd, unix.SOL_SOCKET, opt, size)
+	})
+}
+
+// On ENOBUFS, try progressively smaller increases. If none fit, leave
+// the existing reservation intact and report the kernel's last error.
+func growSocketBuffer(current, target int, set func(int) error) error {
+	var err error
+	for size := target; size >= utunSocketBufferFloor && size > current; size /= 2 {
+		err = set(size)
+		if !errors.Is(err, unix.ENOBUFS) {
+			break
 		}
 	}
-	return lastErr
+	return err
 }
 
 // enobufsRetryTUN retries tun.Device.Write when the device reports ENOBUFS.

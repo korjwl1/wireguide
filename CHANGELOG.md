@@ -5,7 +5,7 @@ All notable changes to WireGuide will be documented in this file.
 ## [Unreleased]
 
 ### Changed
-- **macOS tunnel throughput (#83)** - the utun socket buffers are raised to 8 MiB (or the largest size `kern.ipc.maxsockbuf` allows), and a packet the kernel refuses with `ENOBUFS` is retried up to 20 times, 200 µs apart, instead of being dropped at once. The effective buffer sizes are logged at Debug. Not yet measured on WireGuide itself; the reporter's patched wireguard-go went from about 400-600 Mb/s to 857 Mb/s with the same two changes.
+- **macOS tunnel buffers (#83)** - WireGuide requests 8 MiB for each utun socket buffer. If the kernel reports `ENOBUFS`, it halves the request while it still exceeds the existing size and is at least 256 KiB. Debug logs show the resulting sizes. Packet writes that return `ENOBUFS` now get up to 20 retries with a requested delay of 200 µs each. The throughput impact in WireGuide has yet to be measured.
 
 ## [0.7.1] - 2026-12-12
 

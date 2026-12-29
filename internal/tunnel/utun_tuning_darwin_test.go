@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -263,4 +264,42 @@ func TestRaiseSocketBufferOnUDPSocket(t *testing.T) {
 	// The tun.Device path works on any socket file and does not panic.
 	tuneUtunSocketBuffers(&scriptedTUN{file: f}, "utun99")
 	tuneUtunSocketBuffers(&scriptedTUN{}, "utun99")
+}
+
+func TestGrowSocketBufferOnlyAttemptsIncreases(t *testing.T) {
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name                   string
+		current, target, limit int
+		reject, wantErr        error
+		want                   []int
+	}{
+		{"already large", 9 * mib, 8 * mib, 8 * mib, unix.ENOBUFS, nil, nil},
+		{"equal", 8 * mib, 8 * mib, 8 * mib, unix.ENOBUFS, nil, nil},
+		{"fallback below current", 8 * mib, 12 * mib, 8 * mib, unix.ENOBUFS, unix.ENOBUFS, []int{12 * mib}},
+		{"fallback equals current", 4 * mib, 8 * mib, 4 * mib, unix.ENOBUFS, unix.ENOBUFS, []int{8 * mib}},
+		{"fallback increases", 3 * mib, 8 * mib, 4 * mib, unix.ENOBUFS, nil, []int{8 * mib, 4 * mib}},
+		{"minimum", 0, mib, 0, unix.ENOBUFS, unix.ENOBUFS, []int{mib, mib / 2, mib / 4}},
+		{"other error", 0, 8 * mib, 4 * mib, unix.EBADF, unix.EBADF, []int{8 * mib}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts []int
+			err := growSocketBuffer(tc.current, tc.target, func(size int) error {
+				attempts = append(attempts, size)
+				if size > tc.limit {
+					return tc.reject
+				}
+				return nil
+			})
+			if !errors.Is(err, tc.wantErr) || !slices.Equal(attempts, tc.want) {
+				t.Fatalf("tried %v, error %v, want %v and %v", attempts, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestRaiseSocketBufferReadFailure(t *testing.T) {
+	if err := raiseSocketBuffer(-1, unix.SO_RCVBUF, utunSocketBufferTarget); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("expected invalid descriptor, got %v", err)
+	}
 }
