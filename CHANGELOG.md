@@ -4,7 +4,14 @@ All notable changes to WireGuide will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Watch folder (#60)** - import and update profiles from a sync folder. Updates wait for disconnect, including pending reconnects. Deleting a tunnel suppresses the last observed file version until the source changes.
+- **Per-tunnel health checks (#102)** - follow the global handshake check or turn it on or off for an individual tunnel.
+- **Connection preview (#103)** - check DNS settings, address ranges and potential LAN overlaps before connecting.
+
 ### Changed
+- **Handshake recovery (#101, #102)** - start the initial grace period on observed outbound traffic. Recheck the session, handshake and current settings before disconnecting.
+- **Profile edits (#60)** - the GUI and helper coordinate saves with connection changes. Restart WireGuide with the updated helper if a previous helper is still running.
 - **macOS tunnel buffers (#83)** - WireGuide requests 8 MiB for each utun socket buffer. If the kernel reports `ENOBUFS`, it halves the request while it still exceeds the existing size and is at least 256 KiB. Debug logs show the resulting sizes. Packet writes that return `ENOBUFS` now get up to 20 retries with a requested delay of 200 µs each. The throughput impact in WireGuide has yet to be measured.
 
 ## [0.7.1] - 2026-12-12
