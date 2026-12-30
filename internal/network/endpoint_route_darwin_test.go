@@ -4,6 +4,7 @@ package network
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -150,7 +151,7 @@ func TestReapplyRepairsEndpointRouteWithUnchangedGateway(t *testing.T) {
 			return nil
 		}
 		m := &DarwinManager{lastIface: "lo0", lastEndpoints: []string{"203.0.113.7"},
-			bypassEndpoints: []darwinBypass{{ip: "203.0.113.7"}}, lastHasV4Default: true, lastGatewayV4: "192.0.2.1",
+			bypassEndpoints: []string{"203.0.113.7"}, lastHasV4Default: true, lastGatewayV4: "192.0.2.1",
 			endpointTrafficGuard: func(value bool) { allowed = value }}
 		m.reapply()
 		if len(calls) != 2 || current.blocksTraffic() || !allowed {
@@ -168,5 +169,56 @@ func TestReapplyRepairsEndpointRouteWithUnchangedGateway(t *testing.T) {
 		if len(calls) != 2 {
 			t.Fatalf("healthy unchanged route was rewritten: %v", calls)
 		}
+	}
+}
+
+// Output captured from route(8) on macOS 26.3.1. Every one of these exits 0.
+func TestRouteRejection(t *testing.T) {
+	for _, tc := range []struct {
+		out  string
+		want error
+	}{
+		{"add host 203.0.113.7\n", nil},
+		{"delete host 203.0.113.7\n", nil},
+		{"route: writing to routing socket: File exists\nadd host 203.0.113.7: File exists\n", unix.EEXIST},
+		{"route: writing to routing socket: not in table\ndelete host 203.0.113.7: not in table\n", unix.ESRCH},
+		{"route: writing to routing socket: Network is unreachable\nadd host 203.0.113.7: Network is unreachable\n", errRouteRejected},
+	} {
+		err := routeRejection(tc.out)
+		if !errors.Is(err, tc.want) || errors.Is(err, errRouteRejected) != (tc.want != nil) {
+			t.Errorf("%q: got %v, want %v", tc.out, err, tc.want)
+		}
+	}
+}
+
+// A route owned by the LAN or another VPN must not fail the connect, but a
+// command that could not run at all must.
+func TestTunnelRouteKeepsForeignRoute(t *testing.T) {
+	oldRun := run
+	t.Cleanup(func() { run = oldRun })
+	run = func(string, ...string) error { return fmt.Errorf("%w: %w", errRouteRejected, unix.EEXIST) }
+	if err := addTunnelRoute("-inet", "192.0.2.0/24", "utun9"); err != nil {
+		t.Fatal(err)
+	}
+	run = func(string, ...string) error { return errors.New("timed out") }
+	if err := addTunnelRoute("-inet", "192.0.2.0/24", "utun9"); err == nil {
+		t.Fatal("lost a failed command")
+	}
+}
+
+// Deleting a bypass that is already gone is done; other failures stay
+// recorded for the teardown retry.
+func TestRemoveBypassesForgetsMissingRoutes(t *testing.T) {
+	oldRun := run
+	t.Cleanup(func() { run = oldRun })
+	m := &DarwinManager{bypassEndpoints: []string{"192.0.2.1", "192.0.2.2"}}
+	run = func(_ string, args ...string) error {
+		if args[4] == "192.0.2.1" {
+			return fmt.Errorf("%w: %w", errRouteRejected, unix.ESRCH)
+		}
+		return errRouteRejected
+	}
+	if err := m.removeBypasses(nil); err == nil || len(m.bypassEndpoints) != 1 || m.bypassEndpoints[0] != "192.0.2.2" {
+		t.Fatalf("err=%v kept=%v", err, m.bypassEndpoints)
 	}
 }

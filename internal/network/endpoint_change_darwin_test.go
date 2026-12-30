@@ -51,11 +51,11 @@ func TestDDNSDarwinStagesAndVerifiesRoutesBeforeSwitch(t *testing.T) {
 				m.lastGatewayV4 = "192.0.2.250"
 			}
 			if c.FullTunnel {
-				m.recordBypass(old.String(), "en9")
+				m.recordBypass(old.String())
 			}
 			if c.AlreadyRouted {
 				m.lastEndpoints = append(m.lastEndpoints, next.String())
-				m.recordBypass(next.String(), "en9")
+				m.recordBypass(next.String())
 			}
 			before := slices.Clone(m.bypassEndpoints)
 			getDefaultGatewayFor = func(v6 bool) (string, error) {
@@ -68,8 +68,11 @@ func TestDDNSDarwinStagesAndVerifiesRoutesBeforeSwitch(t *testing.T) {
 				return "192.0.2.254", nil
 			}
 			run = func(name string, args ...string) error {
-				if name != "route" || len(args) < 7 || !slices.Equal(args[len(args)-2:], []string{"-ifscope", "en9"}) {
+				if name != "route" || len(args) < 5 {
 					t.Fatal("unexpected command", name, args)
+				}
+				if pinned := slices.Contains(args, "-ifp"); pinned != (args[2] == "add" && next.Is4()) || slices.Contains(args, "-ifscope") {
+					t.Fatal("wrong adapter pinning", args)
 				}
 				dest := "next"
 				if args[4] == old.String() {
@@ -118,31 +121,40 @@ func TestDDNSDarwinStagesAndVerifiesRoutesBeforeSwitch(t *testing.T) {
 	}
 }
 
-func TestDDNSDarwinRemovesOriginalScopeAfterNetworkChange(t *testing.T) {
+// A pinned route must stay visible to wireguard-go's unbound socket, which
+// ignores -ifscope routes, and must be removable after the adapter changed.
+func TestPinnedBypassIsUnscopedAndRemovable(t *testing.T) {
 	oldRun, oldLookup := run, lookupEndpointRoute
 	t.Cleanup(func() { run, lookupEndpointRoute = oldRun, oldLookup })
 	lookupEndpointRoute = func(string) (endpointRoute, error) { return endpointRoute{}, unix.ESRCH }
-	var deleted []string
+	var commands []string
 	run = func(_ string, args ...string) error {
-		if args[2] == "delete" {
-			deleted = append(deleted, strings.Join(args[3:], " "))
-		} else if args[4] == "192.0.2.2" && slices.Contains(args, "-ifscope") {
-			return errors.New("scoped routes not supported")
+		command := strings.Join(args[2:], " ")
+		commands = append(commands, command)
+		if strings.Contains(command, " 192.0.2.2 ") && strings.Contains(command, "-ifp") {
+			return errors.New("no such interface")
 		}
 		return nil
 	}
 	m := &DarwinManager{lastUpstreamIface: "en3"}
-	for _, ip := range []string{"192.0.2.1", "192.0.2.2"} {
-		if err := m.addBypassForIP(ip, "192.0.2.254", "", nil, nil); err != nil {
+	for _, ip := range []string{"192.0.2.1", "192.0.2.2", "2001:db8::2"} {
+		if err := m.addBypassForIP(ip, "192.0.2.254", "fe80::1%en3", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// One route was pinned at creation, the other fell back to unscoped.
 	m.lastUpstreamIface = "en8"
-	if err := m.RemoveRoutes("wg-ddns-test", nil, true); err != nil {
+	if err := m.RemoveRoutes("wg-pin-test", nil, true); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(deleted, []string{"-inet 192.0.2.1 -ifscope en3", "-inet 192.0.2.2"}) {
-		t.Fatal("wrong route cleanup scope", deleted)
+	want := []string{
+		"add -inet 192.0.2.1 -gateway 192.0.2.254 -ifp en3",
+		"add -inet 192.0.2.2 -gateway 192.0.2.254 -ifp en3",
+		"change -inet 192.0.2.2 -gateway 192.0.2.254 -ifp en3",
+		"add -inet 192.0.2.2 -gateway 192.0.2.254", // falls back to an unpinned route
+		"add -inet6 2001:db8::2 -gateway fe80::1%en3",
+		"delete -inet 192.0.2.1", "delete -inet 192.0.2.2", "delete -inet6 2001:db8::2",
+	}
+	if !slices.Equal(commands, want) {
+		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(commands, "\n"), strings.Join(want, "\n"))
 	}
 }

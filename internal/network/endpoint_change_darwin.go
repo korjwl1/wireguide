@@ -7,17 +7,14 @@ import (
 	"slices"
 )
 
-// Hold the same lock as route repair until WireGuard and the repair
-// snapshot agree. The old host route stays in place during the switch.
+// SwitchEndpoint holds routeMu, as route repair does, until WireGuard and
+// lastEndpoints agree. The old host route stays in place during the switch.
 func (m *DarwinManager) SwitchEndpoint(c EndpointChange, apply func() error) error {
 	m.routeMu.Lock()
 	defer m.routeMu.Unlock()
 	m.mu.Lock()
-	owned := make([]string, 0, len(m.bypassEndpoints))
-	for _, route := range m.bypassEndpoints {
-		owned = append(owned, route.ip)
-	}
-	scope := m.lastUpstreamIface
+	owned := slices.Clone(m.bypassEndpoints)
+	pinned := m.lastUpstreamIface
 	previousGateway := m.lastGatewayV4
 	if c.Next.Is6() {
 		previousGateway = m.lastGatewayV6
@@ -25,12 +22,6 @@ func (m *DarwinManager) SwitchEndpoint(c EndpointChange, apply func() error) err
 	needsBypass := c.FullTunnel && ((c.Next.Is4() && m.lastHasV4Default) || (c.Next.Is6() && m.lastHasV6Default))
 	m.mu.Unlock()
 
-	family := func(ip netip.Addr) string {
-		if ip.Is6() {
-			return "-inet6"
-		}
-		return "-inet"
-	}
 	op := endpointRoutes{
 		owned: owned, key: netip.Addr.String,
 		remove: func(ip netip.Addr) error {
@@ -60,15 +51,12 @@ func (m *DarwinManager) SwitchEndpoint(c EndpointChange, apply func() error) err
 			if previousGateway != "" && previousGateway != gw {
 				return errors.New("physical gateway changed during endpoint update")
 			}
-			args := []string{"-q", "-n", "add", family(ip), ip.String(), "-gateway", gw}
-			if scope != "" {
-				args = append(args, "-ifscope", scope)
-			}
+			args := append([]string{"-q", "-n", "add"}, pinnedHostRoute(ip.String(), ip.Is6(), gw, pinned)...)
 			// Never replace a pre-existing host route owned by another application.
 			if err := run("route", args...); err != nil {
 				return err
 			}
-			m.recordBypass(ip.String(), scope)
+			m.recordBypass(ip.String())
 			return nil
 		}
 	}

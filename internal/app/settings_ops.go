@@ -198,7 +198,7 @@ func (s *TunnelService) SetDNSProtection(enabled bool) error {
 
 // --- Auto-update ---
 
-// SetPinInterface enables or disables -ifscope bypass route pinning.
+// SetPinInterface enables or disables bypass route pinning.
 func (s *TunnelService) SetPinInterface(enabled bool) error {
 	return s.call(ipc.MethodSetPinInterface, ipc.SetPinInterfaceRequest{Enabled: enabled}, nil)
 }

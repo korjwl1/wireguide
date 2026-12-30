@@ -164,8 +164,7 @@ func (m *DarwinManager) reapply() {
 			continue
 		}
 		if !gatewayChanged && oldSet[ipStr] && !repair[ipStr] {
-			// Gateway didn't change and this endpoint already had a valid
-			// bypass route (preserved above). Skip.
+			// Same gateway, and this endpoint already has a valid bypass route.
 			continue
 		}
 		ip := net.ParseIP(ipStr)
@@ -188,11 +187,8 @@ func (m *DarwinManager) reapply() {
 	// Retire old endpoints only after the current set has been protected.
 	_ = m.removeBypasses(func(ip string) bool { return !newSet[ip] })
 
-	// Update cached state including upstream interface for bypass -ifscope.
-	// Resolve interface outside the lock to avoid blocking on netstat.
-	// pinInterface was snapshotted at function entry — use that value
-	// rather than re-reading the field, otherwise a concurrent
-	// SetPinInterface flip mid-reapply could leave us with mixed state.
+	// newUpstreamIface follows pinInterface as read at function entry, so a
+	// concurrent SetPinInterface cannot leave mixed state.
 	m.mu.Lock()
 	m.lastEndpoints = append([]string(nil), liveEndpoints...)
 	m.lastGatewayV4 = newGwV4

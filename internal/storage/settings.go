@@ -20,7 +20,7 @@ type Settings struct {
 	KillSwitch    bool   `json:"kill_switch"`
 	DNSProtection bool   `json:"dns_protection"`
 	HealthCheck   bool   `json:"health_check"`  // periodic handshake age monitoring
-	PinInterface  bool   `json:"pin_interface"` // pin bypass routes to upstream interface (-ifscope)
+	PinInterface  bool   `json:"pin_interface"` // pin bypass routes to upstream interface (macOS)
 	LogLevel      string `json:"log_level"`     // "debug", "info", "warn", "error"
 	// TunnelBackend selects the WireGuard data plane: "userspace" (wireguard-go,
 	// with Wintun on Windows; default) or "kernel" (WireGuardNT on Windows, the
