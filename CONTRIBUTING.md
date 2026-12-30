@@ -120,6 +120,9 @@ Live and privileged tests are skipped unless an environment variable opts in:
   VM. It needs `ip`, `wg`, `nft`, a kernel WireGuard driver and `/dev/net/tun`.
   It changes local routes and firewall rules and sends packets through both
   backends before and after an address change.
+- `WIREGUIDE_TEST_DDNS_RECOVERY=moved` (or `protected`, `idle`, each also with
+  `-kernel`) — run `TestDDNSRecoveryInLinuxNetns` in the same setup; a scenario
+  takes up to five minutes.
 - `WIREGUIDE_TEST_APP_ICON=1` — native connection icon and webview checks
 - `WIREGUIDE_TEST_TRAY=1`, `WIREGUIDE_TEST_LAUNCHD=1`, `WIREGUIDE_TEST_BTM=1` —
   macOS tray, per-user launchd socket activation and ServiceManagement probes,

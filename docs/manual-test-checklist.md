@@ -204,6 +204,20 @@ real teardown/block persistence; genuine recursive-route detection and remote
 full-tunnel tests above remain unchecked. Actual sleep/wake was deferred by
 the user. The test runner is `scripts/macos_native_live_test.py`.
 
+`TestPinnedBypassLive` checks against the real kernel that the VPN server
+route stays on the chosen adapter, moves to another one, and blocks during an
+outage. It uses virtual adapters and documentation addresses, so it does not
+touch the default route:
+
+```sh
+go test -c -o /tmp/wireguide-network.test ./internal/network
+sudo WIREGUIDE_TEST_MACOS_LIVE=1 /tmp/wireguide-network.test -test.run TestPinnedBypassLive -test.v
+```
+
+- [ ] With Wi-Fi and Ethernet on the same router, turn on "Pin VPN server
+      route" and connect a full tunnel. Unplug Ethernet, then plug it back in.
+      The tunnel must recover each time.
+
 ## macOS sleep/wake follow-up (2026-10-21)
 
 [Completed execution report](analysis/macos-native-verification-20261015.md#completed-sleepwake-results):

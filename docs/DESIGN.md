@@ -290,7 +290,23 @@ settings scan. An independent worker checks those names roughly once a
 minute, even when handshake and ping checks are off. It uses the system
 resolver and the current DNS policy. It never changes a DNS record or
 switches to an external resolver. Failed lookups back off up to eight
-minutes. An outage that also cuts off DNS may still require normal recovery.
+minutes.
+
+DNS often runs through the tunnel, so a peer that changes its address takes
+DNS down with it. Only a new connection can resolve the hostname then. The
+helper samples the session before each lookup. The handshake check covers
+the tunnel, even when it is off globally, if all of these hold: the session
+had expired (180 s) when a lookup failed, no lookup has succeeded since, and
+at least three handshake initiations have gone out without an answer. An idle
+tunnel or a DNS outage next to a working tunnel does not meet them. Recovery
+usually takes three to five minutes. A per-tunnel "off" still wins.
+
+A reconnect suspends the kill switch and DNS protection, and repeats that on
+every attempt while the peer is away. The user turned them on for exactly
+this situation, so WireGuide keeps the blockade and does not start this
+reconnect while either is on. Reconnecting is then up to the user. The check
+is repeated right before teardown. Once the old session is gone, the retry
+follows the general [suspension policy](#firewall-suspension-during-reconnect).
 
 A change needs two matching answers at least 15 seconds apart. WireGuide
 keeps the current IP if it appears anywhere in the answers and prefers the
@@ -305,8 +321,16 @@ After a successful change WireGuide waits four minutes before checking
 that peer again. A burst of changes across peers grants one grace period
 per health check. A successful ping or handshake renews the corresponding
 grace period for the next change. The helper checks the session, opt-in
-and live endpoints again before writing. A peer that has roamed to another
-address keeps its live endpoint. A reconnect invalidates outstanding work.
+and live endpoints again before writing. A reconnect invalidates outstanding
+work.
+
+A peer can also roam: WireGuard follows it to the source address of its last
+authenticated packet. Handshakes prove that address, so DNS replaces it only
+once the peer's own handshake is older than 180 s. If DNS names the address
+the peer moved to, the route and firewall permit follow after the usual two
+answers, without the 180 s wait. A return to the address WireGuide set
+before only writes the device, because that address still owns the route and
+the permit.
 
 For full tunnels, the network manager stages the new endpoint route first.
 The helper updates the affected interface's firewall rules with protection
@@ -336,9 +360,13 @@ baseline; failed cleanup keeps its journal for retry.
 
 **Endpoint bypass**: host routes for each peer endpoint via the upstream gateway. This prevents encrypted WG packets from looping through the tunnel.
 
-### Pin Interface (`-ifscope`)
+**Rejected changes (macOS)**: `route(8)` exits 0 even when the kernel refuses a change, so `run` reads the reason from its output (`routeRejection`). Bypass routes treat a refusal as an error. Tunnel routes log it and continue, as wg-quick does, so a route the LAN or another VPN already owns stays in place.
 
-When WiFi and Ethernet are both active, macOS can flap between interfaces for bypass routes. `-ifscope <iface>` pins to a specific physical interface. The upstream interface is cached **before** split routes are installed (afterwards, `route get` would return utun).
+### Pin Interface (`-ifp`)
+
+When WiFi and Ethernet are both active, macOS can flap between interfaces for bypass routes. `-ifp <iface>` keeps an IPv4 bypass route on a specific physical interface. An IPv6 gateway already names its interface (`fe80::1%en0`). The upstream interface is cached **before** split routes are installed (afterwards, `route get` would return utun).
+
+Do not use `-ifscope` here. The kernel skips scoped routes for sockets that are not bound to an interface, and wireguard-go does not bind its socket on macOS. The encrypted packets would follow the `/1` routes back into the tunnel.
 
 Pin interface is a **Manager-level setting** (`SetPinInterface(bool)`). When toggled:
 1. The setting is stored on the `Manager` struct
@@ -365,7 +393,8 @@ restarted a bounded number of times. The reapply path:
 Linux and Windows have no in-place reapply path. Upstream changes there go
 to the reconnect monitor (`internal/reconnect/network_*.go`), which rebuilds
 all tunnels: Linux wakes on RTNETLINK but fires only when the non-tunnel
-default route actually changes; Windows polls the best non-tunnel default
+default route actually changes (tun/tap and kernel WireGuard links count as
+tunnels, whoever owns them); Windows polls the best non-tunnel default
 route LUID at 1 Hz. macOS also feeds the reconnect monitor, by polling the
 SCDynamicStore primary interface once per second. Windows
 `NotifyRouteChange2`/`NotifyIpInterfaceChange` callbacks
@@ -816,14 +845,21 @@ file hash. The `watch_folder.json` file remembers the last valid version seen,
 including a deferred edit. A missing owner with the same observed version means the
 user deleted the tunnel. A later content change can import it again.
 
+FSEvents flags both ends of a rename as "renamed", so an unknown name is
+looked up on disk before it counts as removed. It also reports paths in the
+form stored on disk; the watcher compares the folder part in NFC because the
+folder chooser returns NFD. On Windows, files of a sync client (OneDrive,
+iCloud, Dropbox) are reparse points that Go reports as irregular. They are
+accepted by their cloud tag, and reading one downloads it first.
+
 The GUI stages private files in the profile directory as the user. The
 helper checks active and wanted tunnels under `connectMu`, validates the
 original profile and sidecar under the cross-process store lock and promotes
 the staged files by rename. The helper never opens the external watch path.
 When a watched update has to wait, the helper sends the next status sample
-even if unchanged. This covers a connection starting and ending between
-broadcasts without adding a polling loop. An ordinary list request does not
-trigger a repeat. The GUI retries only the profiles reported idle.
+even if unchanged. This covers a connection that starts and ends between two
+broadcasts. An ordinary list request does not trigger a repeat. The GUI
+retries only the profiles reported idle.
 
 A concurrent notes edit causes a fresh sidecar to be prepared. An older
 helper cannot commit a guarded edit, so the GUI keeps the original and asks
@@ -876,8 +912,8 @@ of such a connection at Debug.
 | `Tunnel.ActiveTunnels` | GUI->Helper | List all active tunnel names (`ActiveTunnelsResponse`) |
 | `Firewall.SetKillSwitch` | GUI->Helper | Enable/disable the kill switch (pf/nftables/WFP) |
 | `Firewall.SetDNSProtection` | GUI->Helper | Enable/disable DNS-only firewall rules |
-| `Monitor.SetHealthCheck` | GUI->Helper | Toggle per-tunnel health check |
-| `Network.SetPinInterface` | GUI->Helper | Toggle `-ifscope` route pinning |
+| `Monitor.SetHealthCheck` | GUI->Helper | Toggle the global handshake health check |
+| `Network.SetPinInterface` | GUI->Helper | Toggle bypass route pinning (macOS) |
 | `Network.SetTunnelBackend` | GUI->Helper | Select `userspace`/`kernel` for later connects (`SetTunnelBackendRequest`) |
 | `Wifi.ReportSSID` | GUI->Helper | Forward current SSID from GUI (macOS 14+ Location Services workaround) |
 | `Automation.Preview` | CLI->Helper | Read-only dump of the current network context + per-tunnel rule decision (`wireguide ctl automation`) |
@@ -899,7 +935,7 @@ of such a connection at Debug.
 
 | Type | Used By | Notes |
 |------|---------|-------|
-| `ConnectRequest` | `Tunnel.Connect` | Contains `*WireGuardConfig` |
+| `ConnectRequest` | `Tunnel.Connect` | `Config`, `CheckStored` (reject a config that no longer matches the saved profile) |
 | `DisconnectRequest` | `Tunnel.Disconnect` | Optional `TunnelName`; empty = disconnect every active and cached tunnel and withdraw pending restores (all are latched as manual Off) |
 | `RenameRequest` | `Tunnel.Rename` | `OldName`, `NewName` |
 | `DeleteRequest` | `Tunnel.Delete` | `TunnelName`, `Disconnect` (CLI: tear down first instead of rejecting an active tunnel) |
@@ -1047,8 +1083,9 @@ Helper log files (`internal/logrotate`):
 
 - **Conflicts** — `CheckConflicts` scans existing WireGuard-like interfaces
   (WireGuide, Tailscale, WireGuard, unknown) for overlapping AllowedIPs and
-  merges IPv4/IPv6 duplicates. `AddressConflicts` and `ActiveAddresses`
-  report active WireGuide tunnels sharing an interface Address
+  merges IPv4/IPv6 duplicates. macOS and Linux recognise them by name,
+  Windows by adapter type and driver. `AddressConflicts` and
+  `ActiveAddresses` report active WireGuide tunnels sharing an interface Address
   (`Owner: "address"`). `TunnelService.CheckConflicts` combines both; a
   failed scan never blocks a connect.
 - **DNS leak test** — resolves a random `.invalid` name through every

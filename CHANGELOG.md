@@ -5,15 +5,24 @@ All notable changes to WireGuide will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Watch folder (#60)** - import and update profiles from a sync folder. Updates wait for disconnect, including pending reconnects. Deleting a tunnel suppresses the last observed file version until the source changes.
-- **Dynamic peer addresses (#78)** - enable periodic DNS checks in tunnel details to update a peer's IP without reconnecting the tunnel or editing the saved profile.
+- **Watch folder (#60)** - import and update profiles from a sync folder. Updates wait for disconnect, including pending reconnects. After you delete a tunnel, its file is imported again only once it changes.
+- **Refresh peer addresses (DDNS) (#78)** - turn it on in the tunnel details to follow a peer hostname's IP without reconnecting the tunnel or editing the saved profile. If the peer and DNS are lost together, the tunnel reconnects to look the address up again, except while the kill switch or DNS protection is on.
 - **Per-tunnel health checks (#102)** - follow the global handshake check or turn it on or off for an individual tunnel.
 - **Connection preview (#103)** - check DNS settings, address ranges and potential LAN overlaps before connecting.
 
 ### Changed
-- **Handshake recovery (#101, #102)** - start the initial grace period on observed outbound traffic. Recheck the session, handshake and current settings before disconnecting.
-- **Profile edits (#60)** - the GUI and helper coordinate saves with connection changes. Restart WireGuide with the updated helper if a previous helper is still running.
-- **macOS tunnel buffers (#83)** - WireGuide requests 8 MiB for each utun socket buffer. If the kernel reports `ENOBUFS`, it halves the request while it still exceeds the existing size and is at least 256 KiB. Debug logs show the resulting sizes. Packet writes that return `ENOBUFS` now get up to 20 retries with a requested delay of 200 µs each. The throughput impact in WireGuide has yet to be measured.
+- **Handshake recovery (#101, #102)** - with the health check on, a tunnel that never completes a handshake is also reconnected: 180 seconds after its first outgoing traffic, then at growing intervals of up to 48 minutes. A handshake or settings change that arrives before the disconnect cancels it.
+- **Profile edits (#60)** - the helper now applies saved edits, so an edit can no longer land on a tunnel that is just connecting. If WireGuide says the helper is too old, quit WireGuide and open it again.
+- **macOS tunnel buffers (#83)** - request larger utun socket buffers and retry packet writes that fail with `ENOBUFS` instead of dropping the packets right away. The effect on throughput has not been measured yet.
+- **Linux full tunnels (#6)** - set the firewall mark directly instead of running `wg`, so `wireguard-tools` no longer has to be installed.
+
+### Fixed
+- **Pin VPN server route on macOS (#104)** - full tunnels connect again with this setting on. The pinned route did not apply to WireGuard's own packets, so they went back into the tunnel. Since 0.6.0 the connection was refused with "routes back through utun".
+- **VPN server route on macOS (#105)** - WireGuide now notices when macOS refuses a route change. `route` reports success even then, so after a router change the old route stayed until the tunnel reconnected, and the loop protection did not block it.
+- **Linux kernel engine (#106)** - a full tunnel on the kernel engine no longer counts its own IPv6 default route as a network change, which reconnected every tunnel over and over.
+- **Windows route conflicts (#6)** - warn before connecting when another VPN adapter already routes the same networks, as on macOS and Linux.
+- **Import names (#107)** - a file whose name differs from an existing tunnel only in case gets a number instead of an error, and names inside a ZIP are cleaned up like those of single files.
+- **Cloud files on Windows (#60)** - import `.conf`, zip and QR files that OneDrive and other sync clients keep as cloud files.
 
 ## [0.7.1] - 2026-12-12
 
