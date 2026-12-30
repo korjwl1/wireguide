@@ -27,30 +27,16 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// Run explicitly in a disposable VM under unshare -n, with ip, wg and nft.
+// Run explicitly in a disposable VM, as root, with ip, wg and nft:
+//
+//	unshare -n -m sh -c 'mount -t sysfs sysfs /sys && WIREGUIDE_TEST_DDNS_NETNS=1 ./helper.test -test.run DDNSInLinuxNetns'
+//
 // Both backends exercise real interface, policy route and firewall changes.
 func TestDDNSInLinuxNetns(t *testing.T) {
 	if os.Getenv("WIREGUIDE_TEST_DDNS_NETNS") != "1" {
 		t.Skip("requires an isolated Linux network namespace")
 	}
-	ifaces, err := net.Interfaces()
-	if err != nil || len(ifaces) != 1 || ifaces[0].Name != "lo" {
-		t.Fatal("refusing to run outside an empty network namespace")
-	}
-	run := func(t *testing.T, command string, args ...string) string {
-		t.Helper()
-		out, err := exec.CommandContext(t.Context(), command, args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s %v: %v (%s)", command, args, err, out)
-		}
-		return string(out)
-	}
-	run(t, "ip", "link", "set", "lo", "up")
-	run(t, "ip", "link", "add", "uplink0", "type", "dummy")
-	run(t, "ip", "addr", "add", "198.51.100.1/24", "dev", "uplink0")
-	run(t, "ip", "link", "set", "uplink0", "up")
-	run(t, "ip", "route", "add", "default", "dev", "uplink0")
-	answer := localDDNSResolver(t)
+	answer := setupDDNSNetns(t)
 	for _, backend := range []tunnel.BackendKind{tunnel.BackendKernel, tunnel.BackendUserspace} {
 		t.Run(string(backend), func(t *testing.T) {
 			answer.Store(1)
@@ -66,6 +52,11 @@ func TestDDNSInLinuxNetns(t *testing.T) {
 			h.manager.SetEndpointProtector(h.firewall)
 			h.monitor = reconnect.NewMonitor(h.manager, nil, nil, reconnect.DefaultConfig())
 			t.Cleanup(func() { _ = h.firewall.Cleanup() })
+			// Reports a change of the machine's own upstream. Nothing the
+			// tunnels do here may count as one: it would reconnect them all.
+			upstream := reconnect.NewNetworkChangeDetector()
+			upstream.Start()
+			t.Cleanup(upstream.Stop)
 			for _, p := range []struct{ name, addr, endpoint, allowed string }{
 				{"home", "10.8.0.1/32", "home.example.test:51820", "0.0.0.0/0"},
 				{"work", "10.9.0.1/32", "192.0.2.7:51821", "10.9.0.2/32"},
@@ -183,6 +174,41 @@ func TestDDNSInLinuxNetns(t *testing.T) {
 				verify("192.0.2.42", "2001:db8::42")
 			}
 			transfer("after alternate address family")
+			// The peer moves on its own, then DNS catches up: the throw route
+			// and the permit follow it. Later the hostname points back while
+			// the peer is silent at the address it had moved to.
+			roam := func(address string) {
+				run(t, "wg", "set", home.InterfaceName, "peer", h.activeCfgs["home"].Peers[0].PublicKey, "endpoint", net.JoinHostPort(address, "51820"))
+			}
+			answered := h.manager.DynamicPeers("home", home.CounterEpoch)[0].Endpoint.Addr()
+			run(t, "ip", "addr", "replace", "192.0.2.90/32", "dev", "lo")
+			roam("192.0.2.90")
+			transfer("while roamed")
+			answer.Store(90)
+			// Leave the settle time of the previous change behind.
+			watch = h.newDDNSWatch()
+			watch.clock = func() time.Time { return now }
+			watch.poll(t.Context(), sessions)
+			now = now.Add(ddnsConfirm)
+			watch.poll(t.Context(), sessions)
+			verify("192.0.2.90", answered.String())
+			transfer("after DNS followed the peer")
+			roam("192.0.2.91")
+			peer = h.manager.DynamicPeers("home", home.CounterEpoch)[0]
+			live, handshake := h.manager.RoamedEndpoint(peer)
+			if live.String() != "192.0.2.91:51820" || handshake.IsZero() {
+				t.Fatal("moved peer not reported", live, handshake)
+			}
+			if got := chooseDDNSTarget(tunnel.DynamicPeer{Endpoint: peer.Endpoint, Roamed: live}, handshake, time.Now(), []netip.Addr{peer.Endpoint.Addr()}); got.IsValid() {
+				t.Fatal("overrode a peer that just answered")
+			}
+			peer.Roamed = live
+			if err := h.applyDDNS(t.Context(), sessions[0], peer, peer.Endpoint.Addr()); err != nil {
+				t.Fatal(err)
+			}
+			verify("192.0.2.90", "192.0.2.91")
+			transfer("after leaving the silent address")
+			run(t, "ip", "addr", "del", "192.0.2.90/32", "dev", "lo")
 			run(t, "ip", "addr", "del", "192.0.2.42/32", "dev", "lo")
 			run(t, "ip", "addr", "del", "2001:db8::42/128", "dev", "lo")
 			if !h.manager.HasConnectedSession("home", home.CounterEpoch) || !h.manager.HasConnectedSession("work", work.CounterEpoch) ||
@@ -190,8 +216,44 @@ func TestDDNSInLinuxNetns(t *testing.T) {
 				!strings.Contains(run(t, "wg", "show", work.InterfaceName, "endpoints"), "192.0.2.7:51821") {
 				t.Fatal("session or other tunnel changed")
 			}
+			select {
+			case <-upstream.ChangeChan():
+				t.Fatal("a tunnel was taken for an upstream change")
+			default:
+			}
 		})
 	}
+}
+
+func run(t *testing.T, command string, args ...string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), command, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v (%s)", command, args, err, out)
+	}
+	return string(out)
+}
+
+// setupDDNSNetns gives an empty network namespace an upstream interface and
+// a resolver. Hostnames resolve to 192.0.2.N, where N is the value stored in
+// the result.
+func setupDDNSNetns(t *testing.T) *atomic.Uint32 {
+	t.Helper()
+	ifaces, err := net.Interfaces()
+	if err != nil || len(ifaces) != 1 || ifaces[0].Name != "lo" {
+		t.Fatal("refusing to run outside an empty network namespace")
+	}
+	run(t, "ip", "link", "set", "lo", "up")
+	run(t, "ip", "link", "add", "uplink0", "type", "dummy")
+	// Interface types are read from /sys, which unshare -n alone leaves
+	// showing the host's interfaces.
+	if _, err := os.Stat("/sys/class/net/uplink0"); err != nil {
+		t.Fatal("mount a sysfs of this network namespace on /sys first: ", err)
+	}
+	run(t, "ip", "addr", "add", "198.51.100.1/24", "dev", "uplink0")
+	run(t, "ip", "link", "set", "uplink0", "up")
+	run(t, "ip", "route", "add", "default", "dev", "uplink0")
+	return localDDNSResolver(t)
 }
 
 // The remote peer only receives traffic in this network namespace. Its
@@ -219,13 +281,18 @@ func localDDNSPeer(t *testing.T, privateKey, client wgtypes.Key) func(string) {
 		if _, err := socket.Write([]byte(payload)); err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case packet := <-memory.Inbound:
-			if !bytes.HasSuffix(packet, []byte(payload)) {
-				t.Fatal("unexpected inner payload")
+		// Earlier traffic, such as DNS queries into the tunnel, may be queued.
+		timeout := time.After(4 * time.Second)
+		for {
+			select {
+			case packet := <-memory.Inbound:
+				if bytes.HasSuffix(packet, []byte(payload)) {
+					return
+				}
+				t.Logf("skipped a packet starting with %x", packet[:min(len(packet), 28)])
+			case <-timeout:
+				t.Fatalf("did not receive test packet %q", payload)
 			}
-		case <-time.After(4 * time.Second):
-			t.Fatalf("did not receive test packet %q", payload)
 		}
 	}
 }

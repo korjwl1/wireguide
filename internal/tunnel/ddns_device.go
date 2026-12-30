@@ -5,17 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
+	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// Keep the current peer association inside the tunnel package. The UI and
-// resolver only need a hostname and a socket address, never a device dump.
-type endpointDevice interface {
-	livePeerEndpoints() (map[wgtypes.Key]netip.AddrPort, error)
-	setPeerEndpoint(wgtypes.Key, netip.AddrPort) error
+// livePeer is what the device reports for one peer with an endpoint. The
+// handshake is zero if none completed.
+type livePeer struct {
+	endpoint  netip.AddrPort
+	handshake time.Time
 }
 
 // In wireguard-go b3bc704ef0ee, StdNetBind.Send copies a new IPv6
@@ -39,8 +41,20 @@ func (e *Engine) usesStandardUDP() bool {
 }
 
 func (e *Engine) livePeerEndpoints() (map[wgtypes.Key]netip.AddrPort, error) {
+	peers, err := e.livePeers()
+	if err != nil {
+		return nil, err
+	}
+	endpoints := make(map[wgtypes.Key]netip.AddrPort, len(peers))
+	for key, peer := range peers {
+		endpoints[key] = peer.endpoint
+	}
+	return endpoints, nil
+}
+
+func (e *Engine) livePeers() (map[wgtypes.Key]livePeer, error) {
 	if e.kernel != nil {
-		return e.kernel.livePeerEndpoints()
+		return e.kernel.livePeers()
 	}
 	if e.wgDevice == nil {
 		return nil, errors.New("WireGuard device unavailable")
@@ -53,9 +67,10 @@ func (e *Engine) livePeerEndpoints() (map[wgtypes.Key]netip.AddrPort, error) {
 	if !strings.HasSuffix(state, "errno=0\n\n") {
 		return nil, errors.New("incomplete peer snapshot")
 	}
-	endpoints := make(map[wgtypes.Key]netip.AddrPort)
+	peers := make(map[wgtypes.Key]livePeer)
 	var key wgtypes.Key
 	var inPeer bool
+	var seconds int64
 	for line := range strings.SplitSeq(state, "\n") {
 		field, value, _ := strings.Cut(line, "=")
 		switch field {
@@ -75,10 +90,23 @@ func (e *Engine) livePeerEndpoints() (map[wgtypes.Key]netip.AddrPort, error) {
 			if err != nil {
 				return nil, errors.New("invalid peer endpoint")
 			}
-			endpoints[key] = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
+			peers[key] = livePeer{endpoint: netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())}
+		case "last_handshake_time_sec":
+			if seconds, err = strconv.ParseInt(value, 10, 64); err != nil {
+				return nil, errors.New("invalid peer handshake time")
+			}
+		case "last_handshake_time_nsec":
+			nanos, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return nil, errors.New("invalid peer handshake time")
+			}
+			if peer, ok := peers[key]; ok && (seconds != 0 || nanos != 0) {
+				peer.handshake = time.Unix(seconds, nanos)
+				peers[key] = peer
+			}
 		}
 	}
-	return endpoints, nil
+	return peers, nil
 }
 
 // A partial set cannot create a peer, alter AllowedIPs, or reset the device.

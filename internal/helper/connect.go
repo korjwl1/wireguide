@@ -153,7 +153,7 @@ func (h *Helper) enableKillSwitchForActiveTunnels() error {
 	if h.ksIfaces == nil {
 		h.ksIfaces = make(map[string]struct{})
 	}
-	// Remove old interfaces explicitly so the safety net closes stale exceptions.
+	// Remove the permits of interfaces that are gone.
 	for iface := range h.ksIfaces {
 		if live[iface] {
 			continue

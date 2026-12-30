@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/korjwl1/wireguide/internal/domain"
@@ -24,8 +23,14 @@ import (
 // expected address make a delayed DNS answer useless after reconnection
 // or a newer update. This value never goes over IPC.
 type DynamicPeer struct {
-	Hostname       string
-	Endpoint       netip.AddrPort
+	Hostname string
+	// Endpoint is the address this manager last set, which owns the route
+	// and the firewall permit.
+	Endpoint netip.AddrPort
+	// Roamed is where the device sends instead after the peer answered from
+	// another address. DynamicPeers leaves it zero; see RoamedEndpoint. An
+	// update applies only while the device still uses it.
+	Roamed         netip.AddrPort
 	name, epoch    string
 	slot           int
 	key            wgtypes.Key
@@ -103,8 +108,28 @@ func (m *Manager) DynamicPeers(name, epoch string) []DynamicPeer {
 	return result
 }
 
-// Do not punch a new host route through an explicit VPN subnet or a DNS
-// server, or move a host route shared with a different active tunnel.
+// RoamedEndpoint returns the address the device uses for p if the peer moved
+// away from p.Endpoint on its own, with the time of its last handshake.
+func (m *Manager) RoamedEndpoint(p DynamicPeer) (netip.AddrPort, time.Time) {
+	m.mu.Lock()
+	entry := m.tunnels[p.name]
+	if entry == nil || entry.engine == nil || entry.state != StateConnected || entry.counterEpoch != p.epoch {
+		m.mu.Unlock()
+		return netip.AddrPort{}, time.Time{}
+	}
+	engine := entry.engine
+	m.mu.Unlock()
+	peers, err := engine.livePeers()
+	peer, ok := peers[p.key]
+	if err != nil || !ok || peer.endpoint == p.Endpoint {
+		return netip.AddrPort{}, time.Time{}
+	}
+	return peer.endpoint, peer.handshake
+}
+
+// endpointConflictLocked reports whether a host route to next would bypass a
+// tunnel's own subnet, AllowedIPs or DNS server, or whether another active
+// tunnel uses old or next as an endpoint.
 func (m *Manager) endpointConflictLocked(owner *tunnelEntry, old, next netip.Addr) bool {
 	for _, other := range m.tunnels {
 		if other.state != StateConnected || other.engine == nil {
@@ -134,7 +159,7 @@ func (m *Manager) endpointConflictLocked(owner *tunnelEntry, old, next netip.Add
 				return true
 			}
 		}
-		if strings.EqualFold(other.cfg.Interface.Table, "off") {
+		if other.cfg.Interface.RoutesDisabled() {
 			continue
 		}
 		for _, p := range other.cfg.Peers {
@@ -158,7 +183,7 @@ func (m *Manager) beginEndpointChange(p DynamicPeer, next netip.Addr) (*tunnelEn
 	if entry == nil || entry.engine == nil || entry.cfg == nil || entry.state != StateConnected || entry.counterEpoch != p.epoch || entry.endpointDone != nil {
 		return nil, ErrEndpointChanged
 	}
-	if m.endpointConflictLocked(entry, p.Endpoint.Addr(), next) {
+	if next != p.Endpoint.Addr() && m.endpointConflictLocked(entry, p.Endpoint.Addr(), next) {
 		return nil, errors.New("new endpoint conflicts with active tunnel routes")
 	}
 	entry.endpointDone = make(chan struct{})
@@ -187,7 +212,14 @@ func (m *Manager) UpdatePeerEndpoint(ctx context.Context, p DynamicPeer, next ne
 		return err
 	}
 	next = next.Unmap()
-	if !next.IsGlobalUnicast() || next.Zone() != "" || !p.Endpoint.IsValid() || next == p.Endpoint.Addr() || !p.SupportsAddress(next) {
+	// A roamed peer can be sent back to the address that already owns the
+	// route and the permit. Only the device changes then.
+	moved := next != p.Endpoint.Addr()
+	expected := p.Endpoint
+	if p.Roamed.IsValid() {
+		expected = p.Roamed
+	}
+	if !next.IsGlobalUnicast() || next.Zone() != "" || !p.Endpoint.IsValid() || !moved && expected == p.Endpoint || !p.SupportsAddress(next) {
 		return errors.New("invalid replacement endpoint")
 	}
 	e, err := m.beginEndpointChange(p, next)
@@ -201,7 +233,7 @@ func (m *Manager) UpdatePeerEndpoint(ctx context.Context, p DynamicPeer, next ne
 	}
 	engine := e.engine
 	endpoints := engine.ResolvedEndpoints()
-	if p.slot < 0 || p.slot >= len(endpoints) || p.slot >= len(engine.ResolvedEndpointIPs()) {
+	if p.slot < 0 || p.slot >= len(endpoints) {
 		return ErrEndpointChanged
 	}
 	if current, ok := cachedEndpoint(endpoints[p.slot]); !ok || current != p.Endpoint {
@@ -214,7 +246,7 @@ func (m *Manager) UpdatePeerEndpoint(ctx context.Context, p DynamicPeer, next ne
 		Interface:  iface,
 		Previous:   p.Endpoint.Addr(),
 		Next:       next,
-		FullTunnel: full && !strings.EqualFold(e.cfg.Interface.Table, "off"),
+		FullTunnel: full && !e.cfg.Interface.RoutesDisabled(),
 		Checkpoint: func(routes []string) error { return m.checkpointEndpoints(p.name, iface, routes) },
 	}
 	var sharedEndpoint bool
@@ -234,17 +266,10 @@ func (m *Manager) UpdatePeerEndpoint(ctx context.Context, p DynamicPeer, next ne
 	if err != nil {
 		return err
 	}
-	if live[p.key] != p.Endpoint {
+	if live[p.key] != expected {
 		return ErrEndpointChanged
 	}
-	// A roaming peer can depend on the host route or UDP permit that
-	// would be retired. Only configured peers can keep these in place.
-	for key, ep := range live {
-		if key != p.key && ep.Addr() == change.Previous && (!change.KeepPrevious || ep == p.Endpoint && !sharedEndpoint) {
-			return ErrEndpointChanged
-		}
-	}
-	return routes.SwitchEndpoint(change, func() error {
+	commit := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -252,23 +277,35 @@ func (m *Manager) UpdatePeerEndpoint(ctx context.Context, p DynamicPeer, next ne
 			return ErrEndpointChanged
 		}
 		return m.switchPeer(ctx, e, p, target, endpoints, live, policy)
-	})
+	}
+	if !moved {
+		return commit()
+	}
+	// Another roaming peer can depend on the host route or UDP permit that
+	// would be retired. Only configured peers can keep these in place.
+	for key, ep := range live {
+		if key != p.key && ep.Addr() == change.Previous && (!change.KeepPrevious || ep == p.Endpoint && !sharedEndpoint) {
+			return ErrEndpointChanged
+		}
+	}
+	return routes.SwitchEndpoint(change, commit)
 }
 
 func (m *Manager) switchPeer(ctx context.Context, e *tunnelEntry, p DynamicPeer, target netip.AddrPort, old []string, observed map[wgtypes.Key]netip.AddrPort, policy EndpointPolicy) (err error) {
 	engine := e.engine
 	iface := engine.InterfaceName()
+	updated := slices.Clone(old)
+	updated[p.slot] = target.String()
+	moved := !slices.Equal(updated, old)
 	// Windows blocks recursive UDP on the tunnel adapter. Protect both
 	// destinations during the change, then narrow the block after it commits.
-	if m.endpointProtector != nil && e.cfg.IsFullTunnel() {
+	if moved && m.endpointProtector != nil && e.cfg.IsFullTunnel() {
 		if err = m.endpointProtector.EnableEndpointProtection(iface, append(slices.Clone(old), target.String())); err != nil {
 			return err
 		}
 		defer m.restoreEndpointProtection(e)
 	}
-	if permit := policy.SetPermits; permit != nil {
-		updated := slices.Clone(old)
-		updated[p.slot] = target.String()
+	if permit := policy.SetPermits; moved && permit != nil {
 		if err = permit(iface, e.cfg.Interface.Address, updated); err != nil {
 			return err
 		}
@@ -303,7 +340,6 @@ func (m *Manager) switchPeer(ctx context.Context, e *tunnelEntry, p DynamicPeer,
 	}
 	engine.endpointsMu.Lock()
 	engine.resolvedEndpoints[p.slot] = target.String()
-	engine.resolvedEndpointIPs[p.slot] = target.Addr().String()
 	engine.endpointChangedAt = time.Now()
 	engine.endpointsMu.Unlock()
 	return nil

@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-type chanNetworkDetector struct{ ch chan struct{} }
-
-func (d *chanNetworkDetector) Start()                      {}
-func (d *chanNetworkDetector) Stop()                       {}
-func (d *chanNetworkDetector) ChangeChan() <-chan struct{} { return d.ch }
-
 // The network-change hook runs on every detector signal, also when nothing
 // is connected and no reconnect follows.
 func TestNetworkChangeFnRunsWithoutReconnect(t *testing.T) {
@@ -21,7 +15,7 @@ func TestNetworkChangeFnRunsWithoutReconnect(t *testing.T) {
 		reconnects.Add(1)
 		return nil
 	})
-	detector := &chanNetworkDetector{ch: make(chan struct{}, 1)}
+	detector := newOnlineDetector(true)
 	mon.networkDetector = detector
 	var changes atomic.Int32
 	mon.SetNetworkChangeFn(func() { changes.Add(1) })

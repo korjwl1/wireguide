@@ -3,6 +3,7 @@ package reconnect
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1297,18 +1298,17 @@ func TestStopWaitsForRetryWorkerAndCanRestart(t *testing.T) {
 func TestCheckHandshakes_PerTunnelFilter(t *testing.T) {
 	stale := time.Now().Add(-10 * time.Minute)
 	for _, tc := range []struct {
-		name      string
-		global    bool
-		filter    func(string, bool) bool
-		want      []string
-		wantCalls int
+		name   string
+		global bool
+		filter func(string, bool) bool
+		want   []string
 	}{
-		{"no filter, global off", false, nil, nil, 0},
-		{"no filter, global on", true, nil, []string{"a", "b"}, 2},
-		{"filter only a, global off", false, func(n string, _ bool) bool { return n == "a" }, []string{"a"}, 1},
-		{"filter only a, global on", true, func(n string, _ bool) bool { return n == "a" }, []string{"a"}, 1},
-		{"filter excludes b, inherits global on", true, func(n string, g bool) bool { return n != "b" && g }, []string{"a"}, 1},
-		{"filter inherits global off", false, func(_ string, g bool) bool { return g }, nil, 0},
+		{"no filter, global off", false, nil, nil},
+		{"no filter, global on", true, nil, []string{"a", "b"}},
+		{"filter only a, global off", false, func(n string, _ bool) bool { return n == "a" }, []string{"a"}},
+		{"filter only a, global on", true, func(n string, _ bool) bool { return n == "a" }, []string{"a"}},
+		{"filter excludes b, inherits global on", true, func(n string, g bool) bool { return n != "b" && g }, []string{"a"}},
+		{"filter inherits global off", false, func(_ string, g bool) bool { return g }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -1334,24 +1334,16 @@ func TestCheckHandshakes_PerTunnelFilter(t *testing.T) {
 				waitFor(t, 2*time.Second, "reconnects for stale tunnels", func() bool {
 					mu.Lock()
 					defer mu.Unlock()
-					return len(got) >= tc.wantCalls
+					return len(got) >= len(tc.want)
 				})
 			} else {
 				time.Sleep(100 * time.Millisecond)
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if len(got) != tc.wantCalls {
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
 				t.Fatalf("reconnected %v, want %v", got, tc.want)
-			}
-			for _, w := range tc.want {
-				found := false
-				for _, g := range got {
-					found = found || g == w
-				}
-				if !found {
-					t.Fatalf("reconnected %v, want %v", got, tc.want)
-				}
 			}
 		})
 	}

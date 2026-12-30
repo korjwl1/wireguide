@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/korjwl1/wireguide/internal/healthcheck"
 )
 
 func TestMetadataUpdateCannotRecreateDeletedTunnel(t *testing.T) {
@@ -85,11 +87,11 @@ func TestHealthCheckMetaRoundTrip(t *testing.T) {
 	if strings.Contains(string(before), "health_check") {
 		t.Fatalf("unused override serialized: %s", before)
 	}
-	if err := s.UpdateMeta(cfg.Name, func(m *TunnelMeta) { m.HealthCheck = HealthCheckOn }); err != nil {
+	if err := s.UpdateMeta(cfg.Name, func(m *TunnelMeta) { m.HealthCheck = healthcheck.OverrideOn }); err != nil {
 		t.Fatal(err)
 	}
 	m, err := s.LoadMeta(cfg.Name)
-	if err != nil || m.HealthCheck != HealthCheckOn || m.Notes != "n" {
+	if err != nil || m.HealthCheck != healthcheck.OverrideOn || m.Notes != "n" {
 		t.Fatalf("round trip: %+v %v", m, err)
 	}
 	if err := s.UpdateMeta(cfg.Name, func(m *TunnelMeta) { m.HealthCheck = "" }); err != nil {
@@ -101,23 +103,5 @@ func TestHealthCheckMetaRoundTrip(t *testing.T) {
 	}
 	if string(after) != string(before) {
 		t.Fatalf("sidecar changed after clearing override:\n%s\n%s", before, after)
-	}
-}
-
-func TestResolveHealthCheckPrecedence(t *testing.T) {
-	for _, tc := range []struct {
-		override string
-		global   bool
-		want     bool
-	}{
-		{HealthCheckOn, true, true}, {HealthCheckOn, false, true},
-		{HealthCheckOff, true, false}, {HealthCheckOff, false, false},
-		{HealthCheckInherit, true, true}, {HealthCheckInherit, false, false},
-		{"", true, true}, {"", false, false},
-		{"bogus", true, true}, {"bogus", false, false},
-	} {
-		if got := ResolveHealthCheck(tc.override, tc.global); got != tc.want {
-			t.Errorf("ResolveHealthCheck(%q, %v) = %v, want %v", tc.override, tc.global, got, tc.want)
-		}
 	}
 }

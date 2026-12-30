@@ -211,50 +211,6 @@ func (m *Manager) IsTunnelConnected(name string) bool {
 	return ok && e.state == domain.StateConnected
 }
 
-// ResolvedEndpointIPs returns the union of committed endpoint IP addresses
-// from all active engines. Returns nil if no tunnel is connected.
-func (m *Manager) ResolvedEndpointIPs() []string {
-	m.mu.Lock()
-	var engines []*Engine
-	for _, e := range m.tunnels {
-		if e.engine != nil {
-			engines = append(engines, e.engine)
-		}
-	}
-	m.mu.Unlock()
-
-	if len(engines) == 0 {
-		return nil
-	}
-	var all []string
-	for _, eng := range engines {
-		all = append(all, eng.ResolvedEndpointIPs()...)
-	}
-	return all
-}
-
-// ResolvedEndpoints returns the union of committed endpoint ip:port pairs
-// from all active engines. Returns nil if no tunnel is connected.
-func (m *Manager) ResolvedEndpoints() []string {
-	m.mu.Lock()
-	var engines []*Engine
-	for _, e := range m.tunnels {
-		if e.engine != nil {
-			engines = append(engines, e.engine)
-		}
-	}
-	m.mu.Unlock()
-
-	if len(engines) == 0 {
-		return nil
-	}
-	var all []string
-	for _, eng := range engines {
-		all = append(all, eng.ResolvedEndpoints()...)
-	}
-	return all
-}
-
 // ActiveTunnel returns the name of the first connected (or connecting)
 // tunnel, or "" if none. Kept for backward compatibility — callers that
 // only support a single tunnel can use this.
@@ -305,9 +261,9 @@ func (m *Manager) ConnectedInterfaces() []*ConnectionStatus {
 	return out
 }
 
-// ResolvedEndpointsFor returns the committed permits owned by one interface.
-// Sharing a union between interfaces would keep obsolete DDNS addresses
-// permitted on the others after an update or disconnect.
+// ResolvedEndpointsFor returns the committed endpoint ip:port pairs of one
+// connected tunnel. Permitting the union on every interface would keep old
+// DDNS addresses open after an update or disconnect.
 func (m *Manager) ResolvedEndpointsFor(name string) []string {
 	m.mu.Lock()
 	entry := m.tunnels[name]
@@ -320,8 +276,8 @@ func (m *Manager) ResolvedEndpointsFor(name string) []string {
 	return engine.ResolvedEndpoints()
 }
 
-// DDNS does not start a new accounting session. Only health probes need
-// the commit timestamp, which never appears on the wire.
+// sessionStatus adds the time of the last DDNS endpoint change. Only the
+// health checks use it, and IPC never carries it.
 func (e *Engine) sessionStatus(name string, connectedAt time.Time) (*ConnectionStatus, error) {
 	status, err := getStatusForEngine(e, name, connectedAt)
 	if status != nil {

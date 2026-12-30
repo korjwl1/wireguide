@@ -34,7 +34,7 @@ type tunnelEntry struct {
 	connectCancel     context.CancelFunc
 	connectDone       <-chan struct{}
 	endpointDone      chan struct{} // serializes a live endpoint change with teardown
-	protectionPending bool          // retry narrowing a staged endpoint loop guard
+	protectionPending bool          // loop guard still covers the old endpoint; retried on the firewall tick
 
 	// watchdogCancel stops the endpoint-route watchdog, when the platform
 	// supplies a forwarding-decision checker (macOS).
@@ -76,7 +76,7 @@ type Manager struct {
 
 	dataDir string
 
-	// pinInterface is the current -ifscope setting. Stored on Manager so
+	// pinInterface is the current route pinning setting. Stored on Manager so
 	// it can be propagated to each newly-created per-tunnel NetworkManager.
 	pinInterface bool
 

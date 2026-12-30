@@ -9,8 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/korjwl1/wireguide/internal/healthcheck"
+	"github.com/korjwl1/wireguide/internal/storage"
 	"github.com/korjwl1/wireguide/internal/tunnel"
 )
+
+func notRoamed(tunnel.DynamicPeer) (netip.AddrPort, time.Time) { return netip.AddrPort{}, time.Time{} }
+func ignoreDNS(ddnsSession) func(bool)                         { return func(bool) {} }
 
 func TestDDNSChoose(t *testing.T) {
 	current := netip.MustParseAddr("192.0.2.1")
@@ -39,6 +44,146 @@ func TestDDNSChoose(t *testing.T) {
 	}
 }
 
+func TestDDNSRoamedPeerTarget(t *testing.T) {
+	now := time.Unix(2100000, 0)
+	const set, roamed, other = "192.0.2.1", "192.0.2.9", "192.0.2.30"
+	for _, tc := range []struct {
+		label     string
+		live      string // empty: not roamed
+		handshake time.Duration
+		answers   []string
+		want      string
+	}{
+		{"not roamed", "", time.Hour, []string{other}, other},
+		{"alive elsewhere, DNS unchanged", roamed + ":51820", time.Minute, []string{set}, ""},
+		{"alive elsewhere, DNS says third address", roamed + ":51820", time.Minute, []string{other}, ""},
+		{"DNS follows the peer", roamed + ":51820", time.Minute, []string{"::ffff:" + roamed}, roamed},
+		{"DNS follows, peer silent", roamed + ":51820", time.Hour, []string{roamed}, roamed},
+		{"new address went silent, DNS unchanged", roamed + ":51820", time.Hour, []string{other, set}, set},
+		{"new address went silent, DNS moved", roamed + ":51820", time.Hour, []string{other}, other},
+		{"NAT port alive", set + ":40000", time.Minute, []string{set}, ""},
+		{"NAT port went silent", set + ":40000", time.Hour, []string{set}, set},
+		{"other port, DNS follows, alive", roamed + ":40000", time.Minute, []string{roamed}, ""},
+		{"other port, DNS follows, silent", roamed + ":40000", time.Hour, []string{roamed}, roamed},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			peer := tunnel.DynamicPeer{Endpoint: netip.MustParseAddrPort(set + ":51820")}
+			if tc.live != "" {
+				peer.Roamed = netip.MustParseAddrPort(tc.live)
+			}
+			var answers []netip.Addr
+			for _, s := range tc.answers {
+				answers = append(answers, netip.MustParseAddr(s))
+			}
+			got := chooseDDNSTarget(peer, now.Add(-tc.handshake), now, answers)
+			if tc.want == "" && got.IsValid() || tc.want != "" && got.String() != tc.want {
+				t.Fatalf("got %s want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The update names the address the peer roamed to, so a later move of the
+// peer cancels it.
+func TestDDNSWatchReplacesSilentRoamedAddress(t *testing.T) {
+	now := time.Unix(2100000, 0)
+	peer := tunnel.DynamicPeer{Hostname: "vpn.example", Endpoint: netip.MustParseAddrPort("192.0.2.1:51820")}
+	roamed, updates := netip.MustParseAddrPort("192.0.2.9:51820"), 0
+	w := ddnsWatch{
+		clock:   func() time.Time { return now },
+		peers:   func(ddnsSession) []tunnel.DynamicPeer { return []tunnel.DynamicPeer{peer} },
+		allowed: func(ddnsSession) bool { return true },
+		observe: ignoreDNS,
+		roamed: func(p tunnel.DynamicPeer) (netip.AddrPort, time.Time) {
+			if p != peer {
+				t.Fatal("wrong peer")
+			}
+			return roamed, now.Add(-time.Hour)
+		},
+		lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{peer.Endpoint.Addr()}, nil
+		},
+		apply: func(_ context.Context, _ ddnsSession, p tunnel.DynamicPeer, ip netip.Addr) error {
+			if p.Roamed != roamed || p.Endpoint != peer.Endpoint || ip != peer.Endpoint.Addr() {
+				t.Fatal("incorrect update", p, ip)
+			}
+			updates++
+			return nil
+		},
+	}
+	w.poll(t.Context(), []ddnsSession{{"home", "epoch"}})
+	now = now.Add(ddnsConfirm)
+	w.poll(t.Context(), []ddnsSession{{"home", "epoch"}})
+	if updates != 1 {
+		t.Fatal("silent address kept", updates)
+	}
+}
+
+// Only a tunnel cut off from both its peer and DNS may be reconnected, and
+// never at the price of a protection the user turned on.
+func TestDDNSStrandedTunnelNeedsProofAndNoProtection(t *testing.T) {
+	old := time.Now().Add(-time.Hour)
+	type scene struct {
+		h        *Helper
+		status   *tunnel.ConnectionStatus
+		answered bool
+		meta     storage.TunnelMeta
+	}
+	for _, tc := range []struct {
+		label         string
+		before, after func(*scene)
+		want          bool
+	}{
+		{"unanswered", nil, nil, true},
+		{"never connected to the peer", func(s *scene) { s.status.LastHandshakeTime = time.Time{} }, nil, true},
+		{"DNS answered", func(s *scene) { s.answered = true }, nil, false},
+		{"session was still valid", func(s *scene) { s.status.LastHandshakeTime = time.Now().Add(-time.Minute) }, nil, false},
+		{"idle", nil, func(s *scene) { s.status.TxBytes = 1000 }, false},
+		{"one packet lost", nil, func(s *scene) { s.status.TxBytes = 1000 + 2*148 }, false},
+		{"peer answered", nil, func(s *scene) { s.status.LastHandshakeTime = time.Now() }, false},
+		{"reconnected meanwhile", nil, func(s *scene) { s.status.CounterEpoch = "next" }, false},
+		{"kill switch wanted", nil, func(s *scene) { s.h.killSwitchWanted = true }, false},
+		{"kill switch active", nil, func(s *scene) { dnsFW(s.h).killSwitch = true }, false},
+		{"DNS protection", nil, func(s *scene) { s.h.dnsProtectionWanted = true }, false},
+		{"DDNS off", nil, func(s *scene) { s.meta.DynamicDNS = false }, false},
+		{"health check off for this tunnel", nil, func(s *scene) { s.meta.HealthCheck = healthcheck.OverrideOff }, false},
+		{"health check on, kill switch wanted", nil, func(s *scene) {
+			s.meta.HealthCheck, s.h.killSwitchWanted = healthcheck.OverrideOn, true
+		}, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			h := newPendingTestHelper(t, "home")
+			s := scene{h: h, meta: storage.TunnelMeta{DynamicDNS: true},
+				status: &tunnel.ConnectionStatus{TunnelName: "home", CounterEpoch: "epoch", LastHandshakeTime: old, TxBytes: 1000}}
+			previous := ddnsStatus
+			ddnsStatus = func(*Helper, string) *tunnel.ConnectionStatus { copied := *s.status; return &copied }
+			t.Cleanup(func() { ddnsStatus = previous })
+			if tc.before != nil {
+				tc.before(&s)
+			}
+			done := h.observeDDNS(ddnsSession{"home", "epoch"})
+			done(s.answered)
+			s.status.TxBytes = 1000 + ddnsUnanswered
+			if tc.after != nil {
+				tc.after(&s)
+			}
+			if err := h.userTunnelStore.UpdateMeta("home", func(m *storage.TunnelMeta) { *m = s.meta }); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if got := h.handshakeHealthCheckFor("home", false); got != tc.want {
+					t.Fatalf("reconnect allowed = %v, want %v", got, tc.want)
+				}
+			}
+			// The next successful lookup withdraws the permission.
+			h.observeDDNS(ddnsSession{"home", "epoch"})(true)
+			if h.ddnsStranded("home") {
+				t.Fatal("still stranded after DNS answered")
+			}
+		})
+	}
+}
+
 func TestDDNSWatchRequiresConfirmationAndFreshSession(t *testing.T) {
 	for _, scenario := range []string{"success", "reordered", "current returns", "changed again", "DNS error", "disabled", "removed", "reconnected", "cancelled"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -56,6 +201,8 @@ func TestDDNSWatchRequiresConfirmationAndFreshSession(t *testing.T) {
 				peers: func(ddnsSession) []tunnel.DynamicPeer {
 					return []tunnel.DynamicPeer{{Hostname: "vpn.example", Endpoint: netip.AddrPortFrom(a, 51820)}}
 				},
+				roamed:  notRoamed,
+				observe: ignoreDNS,
 				allowed: func(ddnsSession) bool { return enabled },
 				lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 					if host != "vpn.example" {
@@ -131,6 +278,8 @@ func TestDDNSDebounceAndAfterSwitch(t *testing.T) {
 		peers: func(ddnsSession) []tunnel.DynamicPeer {
 			return []tunnel.DynamicPeer{{Hostname: "home.example", Endpoint: ep}}
 		},
+		roamed:  notRoamed,
+		observe: ignoreDNS,
 		allowed: func(ddnsSession) bool { return true },
 		lookup: func(context.Context, string) ([]netip.Addr, error) {
 			now = now.Add(3 * time.Second)
@@ -191,6 +340,8 @@ func TestDDNSCoalescingBudgetBackoffAndCancellation(t *testing.T) {
 			}
 			return result
 		},
+		roamed:  notRoamed,
+		observe: ignoreDNS,
 		allowed: func(ddnsSession) bool { return true },
 		lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
 			queries[host]++
@@ -244,6 +395,8 @@ func TestDDNSManyHostnamesCanFinishConfirmation(t *testing.T) {
 	w := ddnsWatch{
 		clock:   func() time.Time { return now },
 		peers:   func(ddnsSession) []tunnel.DynamicPeer { return peers },
+		roamed:  notRoamed,
+		observe: ignoreDNS,
 		allowed: func(ddnsSession) bool { return true },
 		lookup:  func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{next}, nil },
 		apply: func(_ context.Context, _ ddnsSession, p tunnel.DynamicPeer, ip netip.Addr) error {

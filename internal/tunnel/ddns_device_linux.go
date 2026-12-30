@@ -25,7 +25,7 @@ func (e *kernelEngine) endpointClient() (*wgctrl.Client, error) {
 	return wgctrl.New()
 }
 
-func (e *kernelEngine) livePeerEndpoints() (map[wgtypes.Key]netip.AddrPort, error) {
+func (e *kernelEngine) livePeers() (map[wgtypes.Key]livePeer, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	client, err := e.endpointClient()
@@ -37,11 +37,11 @@ func (e *kernelEngine) livePeerEndpoints() (map[wgtypes.Key]netip.AddrPort, erro
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[wgtypes.Key]netip.AddrPort, len(dev.Peers))
+	out := make(map[wgtypes.Key]livePeer, len(dev.Peers))
 	for _, peer := range dev.Peers {
 		if peer.Endpoint != nil {
 			ap := peer.Endpoint.AddrPort()
-			out[peer.PublicKey] = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+			out[peer.PublicKey] = livePeer{netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), peer.LastHandshakeTime}
 		}
 	}
 	return out, nil

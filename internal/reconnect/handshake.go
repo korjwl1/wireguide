@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/korjwl1/wireguide/internal/domain"
-	"github.com/korjwl1/wireguide/internal/healthcheck"
 )
 
 type transmission struct {
@@ -21,9 +20,6 @@ func (m *Monitor) transmissionStart(s *domain.ConnectionStatus, now time.Time) t
 	if s.TxBytes <= 0 || s.ConnectedAt.IsZero() {
 		delete(m.firstTx, s.TunnelName)
 		return time.Time{}
-	}
-	if m.firstTx == nil {
-		m.firstTx = make(map[string]transmission)
 	}
 	tx, ok := m.firstTx[s.TunnelName]
 	if !ok || tx.epoch != s.CounterEpoch || !tx.connectedAt.Equal(s.ConnectedAt) {
@@ -69,9 +65,6 @@ func (m *Monitor) checkEnabledFor(name string) bool {
 func (m *Monitor) endpointGraceStart(s *domain.ConnectionStatus) time.Time {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.endpointGrace == nil {
-		m.endpointGrace = make(map[string]healthcheck.EndpointGrace)
-	}
 	grace := m.endpointGrace[s.TunnelName]
 	start := grace.Start(s, s.LastHandshakeTime)
 	m.endpointGrace[s.TunnelName] = grace
@@ -148,14 +141,11 @@ func (m *Monitor) staleThresholdFor(name string, neverHandshaked bool) time.Dura
 
 // Caller holds mu and has checked that the retry still owns its slot.
 func (m *Monitor) noteNoHandshakeReconnect(name string) {
-	if m.noHandshakeStreak == nil {
-		m.noHandshakeStreak = make(map[string]int)
-	}
 	m.noHandshakeStreak[name]++
 }
 
-// CanRefreshEndpoint leaves wake, network, ping and handshake recovery in
-// charge when they already own this session.
+// CanRefreshEndpoint reports whether a DDNS update may touch the tunnel: the
+// network is up, the wake grace is over and no retry owns the tunnel.
 func (m *Monitor) CanRefreshEndpoint(name string) bool {
 	if !m.online() {
 		return false

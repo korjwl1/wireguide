@@ -3,7 +3,10 @@
 // used freely from any package without creating import cycles.
 package domain
 
-import "net"
+import (
+	"net"
+	"strings"
+)
 
 // WireGuardConfig represents a complete WireGuard configuration file.
 type WireGuardConfig struct {
@@ -33,6 +36,9 @@ type InterfaceConfig struct {
 	PostDown     string      `json:"post_down,omitempty"`   // Optional: script after interface down
 	ExtraEntries []ConfigKey `json:"extra_entries,omitempty"`
 }
+
+// RoutesDisabled reports Table = off: the tunnel installs no routes.
+func (i InterfaceConfig) RoutesDisabled() bool { return strings.EqualFold(i.Table, "off") }
 
 // PeerConfig represents a [Peer] section of a .conf file.
 type PeerConfig struct {

@@ -1,4 +1,5 @@
-// Package healthcheck implements opt-in, per-tunnel ICMP health checks.
+// Package healthcheck holds the per-tunnel health policies: opt-in ICMP
+// checks and the override of the global handshake-based connection check.
 package healthcheck
 
 import (

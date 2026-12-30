@@ -143,8 +143,8 @@ func (h *Helper) handleDelete(params json.RawMessage) (interface{}, error) {
 	return ipc.Empty{}, nil
 }
 
-// The GUI stages the edit as the owning user before entering this short
-// transaction. In particular no read of the watch folder takes connectMu.
+// handleCommitEdit publishes an edit the GUI has already staged as the owning
+// user, so connectMu is never held while the watch folder is read.
 func (h *Helper) handleCommitEdit(params json.RawMessage) (interface{}, error) {
 	var edit domain.ProfileEdit
 	if err := json.Unmarshal(params, &edit); err != nil {

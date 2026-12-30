@@ -139,9 +139,9 @@ type Monitor struct {
 	// detector already ignores the VPN's own interfaces.
 	networkChangeFn func()
 
-	// healthCheckEnabled controls whether the periodic handshake age
-	// check runs in monitorLoop. Can be toggled at runtime via
-	// SetHealthCheck. Default: false.
+	// healthCheckEnabled is the global handshake-check setting, toggled at
+	// runtime via SetHealthCheck (default false). healthCheckFilter can
+	// override it per tunnel.
 	healthCheckEnabled bool
 
 	// noHandshakeStreak counts, per tunnel, the health-check reconnects
@@ -149,8 +149,11 @@ type Monitor struct {
 	// exponential backoff in staleThresholdFor and is cleared when a
 	// handshake completes or the tunnel's retry is cancelled. Guarded by mu.
 	noHandshakeStreak map[string]int
-	// Per session, when the first unanswered transmission was observed.
-	firstTx       map[string]transmission
+	// firstTx holds, per tunnel, when its session was first seen to have sent
+	// traffic. A tunnel without a handshake is as old as that. Guarded by mu.
+	firstTx map[string]transmission
+	// endpointGrace holds, per tunnel, the handshake window that starts when
+	// DDNS moves an endpoint. Guarded by mu.
 	endpointGrace map[string]healthcheck.EndpointGrace
 
 	// lastWake is when the sleep detector last reported a wake. The
@@ -189,6 +192,9 @@ func NewMonitor(manager TunnelManager, reconnectFn ReconnectFunc, statusFn Statu
 		sleepDetector:      NewSleepDetector(),
 		networkDetector:    NewNetworkChangeDetector(),
 		retries:            make(map[string]*retryState),
+		noHandshakeStreak:  make(map[string]int),
+		firstTx:            make(map[string]transmission),
+		endpointGrace:      make(map[string]healthcheck.EndpointGrace),
 		healthCheckEnabled: false, // default OFF — enable in Settings
 	}
 }
@@ -520,8 +526,8 @@ func (m *Monitor) cancelInvalidRetry(name string, entry *retryState) bool {
 	return true
 }
 
-func (m *Monitor) startReconnectTunnel(tunnelName string, onlyIfIdle bool, stillNeeded func() bool) bool {
-	return m.startRetry(tunnelName, onlyIfIdle, &retryState{stillNeeded: stillNeeded})
+func (m *Monitor) startReconnectTunnel(tunnelName string, onlyIfIdle bool, stillNeeded func() bool) {
+	m.startRetry(tunnelName, onlyIfIdle, &retryState{stillNeeded: stillNeeded})
 }
 
 func (m *Monitor) startRetry(tunnelName string, onlyIfIdle bool, entry *retryState) bool {

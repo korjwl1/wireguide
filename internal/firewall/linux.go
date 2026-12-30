@@ -183,8 +183,8 @@ table inet %s {
 	return nil
 }
 
-// AddKillSwitchTunnel rebuilds the nftables ruleset with the new tunnel while
-// preserving every existing interface and endpoint permit.
+// AddKillSwitchTunnel rebuilds the nftables ruleset with this tunnel's current
+// endpoints and keeps the permits of every other tunnel.
 func (f *LinuxFirewall) AddKillSwitchTunnel(interfaceName string, ifaceAddresses []string, endpoints []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

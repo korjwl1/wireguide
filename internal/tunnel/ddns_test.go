@@ -3,7 +3,6 @@ package tunnel
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -71,7 +70,7 @@ func TestDDNSUpdateIsLiveAndSessionBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"192.0.2.42:51820", "192.0.2.2:51821"}
-	if !slices.Equal(m.ResolvedEndpoints(), want) || !slices.Equal(permitted, want) || !n.switched || !n.change.FullTunnel {
+	if !slices.Equal(m.ResolvedEndpointsFor("home"), want) || !slices.Equal(permitted, want) || !n.switched || !n.change.FullTunnel {
 		t.Fatal("route/firewall/cache mismatch")
 	}
 	if e.cfg.Peers[1].Endpoint != "home.example:51820" || e.counterEpoch != "epoch" || e.state != StateConnected {
@@ -115,9 +114,9 @@ func TestDDNSFailureLeavesOldEndpoint(t *testing.T) {
 			case "DNS server":
 				e.cfg.Interface.DNS = []string{next.String(), "~vpn.test"}
 			case "other endpoint":
-				m.tunnels["other"] = &tunnelEntry{state: StateConnected, engine: &Engine{resolvedEndpointIPs: []string{next.String()}}}
+				m.tunnels["other"] = &tunnelEntry{state: StateConnected, engine: &Engine{resolvedEndpoints: []string{netip.AddrPortFrom(next, 51820).String()}}}
 			case "shared tunnel":
-				m.tunnels["other"] = &tunnelEntry{state: StateConnected, engine: &Engine{resolvedEndpointIPs: []string{p.Endpoint.Addr().String()}}}
+				m.tunnels["other"] = &tunnelEntry{state: StateConnected, engine: &Engine{resolvedEndpoints: []string{p.Endpoint.String()}}}
 			}
 			if err := m.UpdatePeerEndpoint(ctx, p, next, EndpointPolicy{SetPermits: permit}); err == nil {
 				t.Fatal("expected refusal")
@@ -153,11 +152,16 @@ func (*testLoopGuard) DisableEndpointProtection(string) error { return nil }
 type ddnsDriver struct {
 	*fakeKernelBackend
 	peers        map[wgtypes.Key]netip.AddrPort
+	handshake    time.Time
 	fail, ignore bool
 }
 
-func (d *ddnsDriver) livePeerEndpoints() (map[wgtypes.Key]netip.AddrPort, error) {
-	return maps.Clone(d.peers), nil
+func (d *ddnsDriver) livePeers() (map[wgtypes.Key]livePeer, error) {
+	out := make(map[wgtypes.Key]livePeer)
+	for key, endpoint := range d.peers {
+		out[key] = livePeer{endpoint, d.handshake}
+	}
+	return out, nil
 }
 
 func (d *ddnsDriver) setPeerEndpoint(key wgtypes.Key, ep netip.AddrPort) error {
@@ -319,7 +323,6 @@ func TestDDNSRoamedPeerStillUsesOldRouteOrPermit(t *testing.T) {
 			t.Fatal(err)
 		}
 		if sharedRoute {
-			e.engine.resolvedEndpointIPs[1] = p.Endpoint.Addr().String()
 			e.engine.resolvedEndpoints[1] = "192.0.2.1:51821"
 		}
 		if err := e.engine.setPeerEndpoint(key, p.Endpoint); err != nil {
@@ -329,6 +332,67 @@ func TestDDNSRoamedPeerStillUsesOldRouteOrPermit(t *testing.T) {
 		if !errors.Is(err, ErrEndpointChanged) || n.staged {
 			t.Fatalf("retired a roaming peer's route or permit (shared route %v): %v", sharedRoute, err)
 		}
+	}
+}
+
+func TestDDNSRoamedPeerUpdates(t *testing.T) {
+	set, roamed := netip.MustParseAddrPort("192.0.2.1:51820"), netip.MustParseAddrPort("192.0.2.66:51820")
+	for _, tc := range []struct {
+		label      string
+		next       string
+		routeMoves bool
+	}{
+		{"back to the configured address", "192.0.2.1", false},
+		{"DNS caught up with the peer", "192.0.2.66", true},
+		{"third address", "192.0.2.42", true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			m, e, n := ddnsManager(t)
+			p := m.DynamicPeers("home", "epoch")[0]
+			if live, _ := m.RoamedEndpoint(p); live.IsValid() {
+				t.Fatal("peer has not moved")
+			}
+			handshake := time.Unix(1_800_000_000, 0)
+			driver := &ddnsDriver{fakeKernelBackend: &fakeKernelBackend{}, handshake: handshake, peers: map[wgtypes.Key]netip.AddrPort{p.key: roamed}}
+			e.engine.kernel = driver
+			t.Cleanup(func() { e.engine.kernel = nil })
+			live, at := m.RoamedEndpoint(p)
+			if live != roamed || !at.Equal(handshake) {
+				t.Fatal("roaming not reported", live, at)
+			}
+			guard := &testLoopGuard{}
+			m.SetEndpointProtector(guard)
+			permits := 0
+			policy := EndpointPolicy{SetPermits: func(string, []string, []string) error { permits++; return nil }}
+			next := netip.MustParseAddr(tc.next)
+			if err := m.UpdatePeerEndpoint(t.Context(), p, next, policy); err == nil {
+				t.Fatal("moved a roamed peer without knowing where it is")
+			}
+			p.Roamed = netip.MustParseAddrPort("192.0.2.67:51820")
+			if err := m.UpdatePeerEndpoint(t.Context(), p, next, policy); !errors.Is(err, ErrEndpointChanged) {
+				t.Fatal("applied an answer for an earlier address", err)
+			}
+			if driver.peers[p.key] != roamed || permits != 0 || n.staged {
+				t.Fatal("refused update changed something")
+			}
+			p.Roamed = roamed
+			if err := m.UpdatePeerEndpoint(t.Context(), p, next, policy); err != nil {
+				t.Fatal(err)
+			}
+			want := netip.AddrPortFrom(next, set.Port())
+			if driver.peers[p.key] != want || e.engine.ResolvedEndpoints()[0] != want.String() || e.engine.endpointChangedAt.IsZero() {
+				t.Fatal("peer not updated", driver.peers, e.engine.ResolvedEndpoints())
+			}
+			if n.switched != tc.routeMoves || (permits == 1) != tc.routeMoves || (len(guard.sets) == 2) != tc.routeMoves {
+				t.Fatalf("route=%v permits=%d guards=%d", n.switched, permits, len(guard.sets))
+			}
+			if tc.routeMoves && n.change.Previous != set.Addr() {
+				t.Fatal("must retire the route of the configured address", n.change.Previous)
+			}
+			if live, _ := m.RoamedEndpoint(m.DynamicPeers("home", "epoch")[0]); live.IsValid() {
+				t.Fatal("still counted as roamed")
+			}
+		})
 	}
 }
 
@@ -343,7 +407,6 @@ func TestDDNSPeersSharingOneHostnameKeepPortsAndRoutes(t *testing.T) {
 	if err := e.engine.setPeerEndpoint(key, second); err != nil {
 		t.Fatal(err)
 	}
-	e.engine.resolvedEndpointIPs[1] = second.Addr().String()
 	e.engine.resolvedEndpoints[1] = second.String()
 	peers := m.DynamicPeers("home", "epoch")
 	if len(peers) != 2 {
@@ -370,7 +433,6 @@ func TestDDNSCanonicalIPv6Snapshot(t *testing.T) {
 	if err := e.engine.setPeerEndpoint(p.key, addr); err != nil {
 		t.Fatal(err)
 	}
-	e.engine.resolvedEndpointIPs[0] = "2001:0db8::1"
 	e.engine.resolvedEndpoints[0] = "[2001:0db8::1]:51820"
 	p = m.DynamicPeers("home", "epoch")[0]
 	if err := m.UpdatePeerEndpoint(t.Context(), p, netip.MustParseAddr("2001:db8::42"), EndpointPolicy{}); err != nil {

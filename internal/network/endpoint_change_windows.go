@@ -22,8 +22,8 @@ func bestEndpointInterface(ip netip.Addr) (uint32, error) {
 	return index, nil
 }
 
-// Keep the precise physical adapter and next hop used at connect. A
-// changed underlay belongs to the network-change recovery path.
+// SwitchEndpoint keeps the physical adapter and next hop used at connect. A
+// changed underlay is left to network-change recovery.
 func (m *WindowsManager) SwitchEndpoint(c EndpointChange, apply func() error) error {
 	if !c.FullTunnel {
 		index, err := bestEndpointInterface(c.Next)

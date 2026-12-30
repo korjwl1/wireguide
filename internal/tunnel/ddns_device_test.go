@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -26,7 +27,6 @@ func ddnsDevice(t *testing.T) (*Engine, wgtypes.Key, wgtypes.Key) {
 		t.Fatal(err)
 	}
 	e.resolvedEndpoints = []string{"192.0.2.1:51820", "192.0.2.2:51821"}
-	e.resolvedEndpointIPs = []string{"192.0.2.1", "192.0.2.2"}
 	return e, a, b
 }
 
@@ -50,5 +50,58 @@ func TestDDNSDeviceUpdatesJustOneExistingPeer(t *testing.T) {
 	peers, err = e.livePeerEndpoints()
 	if err != nil || len(peers) != 2 {
 		t.Fatal("endpoint update created a peer", err)
+	}
+}
+
+// Two wireguard-go devices over loopback: the handshake time belongs to the
+// peer that completed it.
+func TestLivePeersReportsHandshakePerPeer(t *testing.T) {
+	keys := func() (wgtypes.Key, wgtypes.Key) {
+		private, err := wgtypes.GeneratePrivateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return private, private.PublicKey()
+	}
+	clientKey, clientPublic := keys()
+	serverKey, serverPublic := keys()
+	silent := wgtypes.Key{9}
+	start := func(cfg string) (*device.Device, *tuntest.ChannelTUN) {
+		memory := tuntest.NewChannelTUN()
+		dev := device.NewDevice(memory.TUN(), conn.NewStdNetBind(), device.NewLogger(device.LogLevelSilent, ""))
+		t.Cleanup(dev.Close)
+		if err := dev.IpcSet(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := dev.Up(); err != nil {
+			t.Fatal(err)
+		}
+		return dev, memory
+	}
+	server, received := start(fmt.Sprintf("private_key=%s\nlisten_port=0\npublic_key=%s\nallowed_ip=10.0.0.1/32\n", hex.EncodeToString(serverKey[:]), hex.EncodeToString(clientPublic[:])))
+	state, err := server.IpcGet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := strings.Cut(state, "listen_port=")
+	port, _, _ = strings.Cut(port, "\n")
+	client, sent := start(fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=127.0.0.1:%s\nallowed_ip=10.0.0.2/32\npublic_key=%s\nendpoint=127.0.0.1:9\nallowed_ip=10.0.0.3/32\n",
+		hex.EncodeToString(clientKey[:]), hex.EncodeToString(serverPublic[:]), port, hex.EncodeToString(silent[:])))
+	before := time.Now().Add(-time.Second)
+	sent.Outbound <- tuntest.Ping(netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("10.0.0.1"))
+	select {
+	case <-received.Inbound:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no traffic between the devices")
+	}
+	peers, err := (&Engine{wgDevice: client}).livePeers()
+	if err != nil || len(peers) != 2 {
+		t.Fatal(peers, err)
+	}
+	if at := peers[serverPublic].handshake; at.Before(before) || at.After(time.Now()) {
+		t.Fatal("wrong handshake time", at)
+	}
+	if !peers[silent].handshake.IsZero() {
+		t.Fatal("handshake reported for a silent peer")
 	}
 }

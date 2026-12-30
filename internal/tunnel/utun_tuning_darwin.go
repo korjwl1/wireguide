@@ -109,7 +109,8 @@ func growSocketBuffer(current, target int, set func(int) error) error {
 }
 
 // enobufsRetryTUN retries tun.Device.Write when the device reports ENOBUFS.
-// Every other method is the wrapped device's own.
+// Close also ends a retry in progress; every other method is the wrapped
+// device's own.
 //
 // Write keeps the tun.Device contract: it returns how many leading bufs were
 // written and, if not all of them, the error that stopped it. After an

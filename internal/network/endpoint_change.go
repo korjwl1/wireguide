@@ -14,7 +14,7 @@ type EndpointChange struct {
 	Previous, Next              netip.Addr
 	FullTunnel                  bool
 	KeepPrevious, AlreadyRouted bool
-	// Checkpoint persists only the new set of owned Linux throw routes.
+	// Checkpoint persists the owned throw routes (Linux only).
 	Checkpoint func([]string) error
 }
 

@@ -2,7 +2,6 @@ package app
 
 import (
 	"net"
-	"strings"
 
 	"github.com/korjwl1/wireguide/internal/automation"
 	"github.com/korjwl1/wireguide/internal/domain"
@@ -156,14 +155,14 @@ func buildAutomationPreview(resp ipc.AutomationPreviewResponse, rules map[string
 // so it can never take over the LAN and never overlaps (same rule as the
 // helper's automation connect gate).
 func configLANOverlap(cfg *domain.WireGuardConfig) (string, bool) {
-	if cfg == nil || strings.EqualFold(cfg.Interface.Table, "off") {
+	if cfg == nil || cfg.Interface.RoutesDisabled() {
 		return "", false
 	}
 	return configLANOverlapIn(cfg, network.LocalPhysicalAddrs())
 }
 
 func configLANOverlapIn(cfg *domain.WireGuardConfig, locals []*net.IPNet) (string, bool) {
-	if cfg == nil || strings.EqualFold(cfg.Interface.Table, "off") {
+	if cfg == nil || cfg.Interface.RoutesDisabled() {
 		return "", false
 	}
 	for _, p := range cfg.Peers {
@@ -209,7 +208,7 @@ func (s *TunnelService) GetAutomationPreview() AutomationPreview {
 		if err != nil || cfg == nil {
 			return "", false
 		}
-		if strings.EqualFold(cfg.Interface.Table, "off") {
+		if cfg.Interface.RoutesDisabled() {
 			return "", false
 		}
 		if !localsLoaded {

@@ -2,8 +2,6 @@ package storage
 
 import (
 	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -28,38 +26,23 @@ type TunnelMeta struct {
 	// (issue #17). 0 means "unknown" (tunnel predates this field) — callers
 	// fall back to the mtime.
 	CreatedUnix int64 `json:"created_unix,omitempty"`
-	// WatchFile is the absolute path of the watch-folder file this tunnel
-	// was imported from (issue #60). Only tunnels that carry it are updated
-	// from the folder; a tunnel created any other way is never overwritten.
-	// It follows the tunnel through Rename and disappears with Delete.
+	// WatchFile is the absolute path of the watch-folder file that manages
+	// this tunnel (issue #60). Only tunnels that carry it are updated from
+	// the folder. It follows the tunnel through Rename and disappears with
+	// Delete.
 	WatchFile string `json:"watch_file,omitempty"`
 	// WatchSHA256 is the hex SHA-256 of the WatchFile content last applied
 	// to this tunnel, so an unchanged file is not applied again.
 	WatchSHA256 string `json:"watch_sha256,omitempty"`
-	// HealthCheck overrides the global handshake health check for this
-	// tunnel: HealthCheckOn, HealthCheckOff, or HealthCheckInherit / ""
-	// (follow the global setting). Unknown values read as inherit.
+	// HealthCheck overrides the global connection check for this tunnel. See
+	// healthcheck.ResolveOverride for its values.
 	HealthCheck string `json:"health_check,omitempty"`
 }
 
-// Per-tunnel handshake health-check override values (TunnelMeta.HealthCheck).
-const (
-	HealthCheckInherit = "inherit"
-	HealthCheckOn      = "on"
-	HealthCheckOff     = "off"
-)
+const maxMetaSize = 1 << 20
 
-// ResolveHealthCheck combines a tunnel's override with the global handshake
-// health-check setting: "on" and "off" win, anything else follows global.
-func ResolveHealthCheck(override string, global bool) bool {
-	switch override {
-	case HealthCheckOn:
-		return true
-	case HealthCheckOff:
-		return false
-	}
-	return global
-}
+// encodeMeta is the one sidecar encoding: CommitEdit compares its bytes.
+func encodeMeta(meta *TunnelMeta) ([]byte, error) { return json.MarshalIndent(meta, "", "  ") }
 
 func (s *TunnelStore) metaPath(name string) string {
 	return filepath.Join(s.dir, name+".meta.json")
@@ -86,22 +69,11 @@ func (s *TunnelStore) loadMetaLocked(name string) (*TunnelMeta, error) {
 		return nil, err
 	}
 	defer release()
-	f, err := s.openProfileFile(root, name+".meta.json")
+	data, err := s.readProfileFile(root, name+".meta.json", maxMetaSize)
 	if os.IsNotExist(err) {
 		return &TunnelMeta{}, nil
 	}
 	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
-	if err == nil && len(data) > 1<<20 {
-		return nil, fmt.Errorf("metadata too large")
-	}
-	if err != nil {
-		if os.IsNotExist(err) {
-			return &TunnelMeta{}, nil
-		}
 		return nil, err
 	}
 	var m TunnelMeta
@@ -185,7 +157,7 @@ func (s *TunnelStore) saveMetaLocked(name string, meta *TunnelMeta) error {
 		meta = &TunnelMeta{}
 	}
 
-	data, err := json.MarshalIndent(meta, "", "  ")
+	data, err := encodeMeta(meta)
 	if err != nil {
 		return err
 	}

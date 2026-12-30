@@ -1,8 +1,13 @@
 package tunnel
 
 import (
+	"errors"
+	"net/netip"
+	"slices"
 	"testing"
 	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 func TestParseBackendKind(t *testing.T) {
@@ -49,10 +54,8 @@ func TestManagerSetBackendFallsBack(t *testing.T) {
 
 // fakeKernelBackend exercises the Engine dispatch without a driver.
 type fakeKernelBackend struct {
-	endpointDevice
-	started   bool
-	closed    bool
-	endpoints []string
+	started, closed bool
+	peers           map[wgtypes.Key]livePeer
 }
 
 func (f *fakeKernelBackend) Start() error { f.started = true; return nil }
@@ -60,10 +63,18 @@ func (f *fakeKernelBackend) Close() error { f.closed = true; return nil }
 func (f *fakeKernelBackend) Status(string, time.Time) (*ConnectionStatus, error) {
 	return &ConnectionStatus{State: StateConnected}, nil
 }
-func (f *fakeKernelBackend) CurrentEndpointIPs() ([]string, error) { return f.endpoints, nil }
+func (f *fakeKernelBackend) livePeers() (map[wgtypes.Key]livePeer, error) { return f.peers, nil }
+func (f *fakeKernelBackend) setPeerEndpoint(wgtypes.Key, netip.AddrPort) error {
+	return errors.New("n/a")
+}
 
 func TestEngineKernelDispatch(t *testing.T) {
-	backend := &fakeKernelBackend{endpoints: []string{"203.0.113.7"}}
+	backend := &fakeKernelBackend{peers: map[wgtypes.Key]livePeer{
+		{1}: {endpoint: netip.MustParseAddrPort("203.0.113.7:51820")},
+		{2}: {endpoint: netip.MustParseAddrPort("[2001:db8::7]:12345")},
+		{3}: {endpoint: netip.MustParseAddrPort("[::ffff:203.0.113.7]:54321")}, // same address
+		{4}: {endpoint: netip.MustParseAddrPort("[fe80::7%eth0]:51820")},
+	}}
 	engine := &Engine{kernel: backend, ifaceName: "test0"}
 	if err := engine.Start(); err != nil {
 		t.Fatal(err)
@@ -75,7 +86,7 @@ func TestEngineKernelDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(endpoints) != 1 || endpoints[0] != "203.0.113.7" {
+	if !slices.Equal(endpoints, []string{"2001:db8::7", "203.0.113.7"}) {
 		t.Fatalf("endpoints = %v", endpoints)
 	}
 	if _, err := engine.IpcGet(); err == nil {

@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -109,10 +110,9 @@ func (m *mockNetworkManager) Cleanup(string) error {
 func fakeEngine(name string) *Engine {
 	base := &testInterfaceBind{Bind: conn.NewStdNetBind()}
 	return &Engine{
-		bind:                &guardedBind{Bind: base, binder: base},
-		ifaceName:           name,
-		resolvedEndpointIPs: []string{"1.2.3.4"},
-		resolvedEndpoints:   []string{"1.2.3.4:51820"},
+		bind:              &guardedBind{Bind: base, binder: base},
+		ifaceName:         name,
+		resolvedEndpoints: []string{"1.2.3.4:51820"},
 	}
 }
 
@@ -748,49 +748,19 @@ func TestActiveTunnel_DuringConnecting(t *testing.T) {
 	}
 }
 
-func TestResolvedEndpointIPs_NoEngine(t *testing.T) {
-	dir := t.TempDir()
-	mgr := newTestManagerWithDir(&mockNetworkManager{}, succeedingFactory(), dir)
-
-	if ips := mgr.ResolvedEndpointIPs(); ips != nil {
-		t.Fatalf("expected nil, got %v", ips)
+func TestResolvedEndpointsFor(t *testing.T) {
+	mgr := newTestManagerWithDir(&mockNetworkManager{}, succeedingFactory(), t.TempDir())
+	if eps := mgr.ResolvedEndpointsFor("vpn1"); eps != nil {
+		t.Fatalf("not connected: got %v", eps)
 	}
-}
-
-func TestResolvedEndpoints_NoEngine(t *testing.T) {
-	dir := t.TempDir()
-	mgr := newTestManagerWithDir(&mockNetworkManager{}, succeedingFactory(), dir)
-
-	if eps := mgr.ResolvedEndpoints(); eps != nil {
-		t.Fatalf("expected nil, got %v", eps)
-	}
-}
-
-func TestResolvedEndpointIPs_WithEngine(t *testing.T) {
-	dir := t.TempDir()
-	mgr := newTestManagerWithDir(&mockNetworkManager{}, succeedingFactory(), dir)
-
 	if err := mgr.Connect(testConfig("vpn1")); err != nil {
-		t.Fatalf("Connect failed: %v", err)
+		t.Fatal(err)
 	}
-
-	ips := mgr.ResolvedEndpointIPs()
-	if len(ips) != 1 || ips[0] != "1.2.3.4" {
-		t.Fatalf("expected [1.2.3.4], got %v", ips)
+	if eps := mgr.ResolvedEndpointsFor("vpn1"); !slices.Equal(eps, []string{"1.2.3.4:51820"}) {
+		t.Fatalf("connected: got %v", eps)
 	}
-}
-
-func TestResolvedEndpoints_WithEngine(t *testing.T) {
-	dir := t.TempDir()
-	mgr := newTestManagerWithDir(&mockNetworkManager{}, succeedingFactory(), dir)
-
-	if err := mgr.Connect(testConfig("vpn1")); err != nil {
-		t.Fatalf("Connect failed: %v", err)
-	}
-
-	eps := mgr.ResolvedEndpoints()
-	if len(eps) != 1 || eps[0] != "1.2.3.4:51820" {
-		t.Fatalf("expected [1.2.3.4:51820], got %v", eps)
+	if eps := mgr.ResolvedEndpointsFor("vpn2"); eps != nil {
+		t.Fatalf("another tunnel: got %v", eps)
 	}
 }
 
@@ -1024,28 +994,6 @@ func TestStatusFor(t *testing.T) {
 	status = mgr.StatusFor("vpn1")
 	if status.State != domain.StateConnecting {
 		t.Fatalf("expected connecting, got %s", status.State)
-	}
-}
-
-func TestResolvedEndpoints_MultiTunnel(t *testing.T) {
-	dir := t.TempDir()
-	mgr := newTestManagerWithDir(&mockNetworkManager{}, succeedingFactory(), dir)
-
-	if err := mgr.Connect(testConfig("vpn1")); err != nil {
-		t.Fatalf("Connect vpn1 failed: %v", err)
-	}
-	if err := mgr.Connect(testConfig("vpn2")); err != nil {
-		t.Fatalf("Connect vpn2 failed: %v", err)
-	}
-
-	ips := mgr.ResolvedEndpointIPs()
-	if len(ips) != 2 {
-		t.Fatalf("expected 2 endpoint IPs, got %d: %v", len(ips), ips)
-	}
-
-	eps := mgr.ResolvedEndpoints()
-	if len(eps) != 2 {
-		t.Fatalf("expected 2 endpoints, got %d: %v", len(eps), eps)
 	}
 }
 

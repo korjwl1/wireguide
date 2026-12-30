@@ -60,6 +60,8 @@ func startupGraceFor(activated bool) time.Duration {
 // Helper holds the helper process state.
 type Helper struct {
 	ddnsJobs     chan []ddnsSession
+	ddnsMu       sync.Mutex
+	ddnsOutages  map[string]ddnsOutage // by tunnel name; guarded by ddnsMu
 	server       *ipc.Server
 	activated    bool
 	guiSeen      atomic.Bool

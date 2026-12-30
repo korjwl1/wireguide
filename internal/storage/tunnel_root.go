@@ -102,6 +102,11 @@ func ReadUserFile(dir, name string, uid int, sid string, limit int64) ([]byte, e
 		return nil, err
 	}
 	defer root.Close()
+	return s.readProfileFile(root, name, limit)
+}
+
+// readProfileFile is the bounded, owner-checked read behind every profile file.
+func (s *TunnelStore) readProfileFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	f, err := s.openProfileFile(root, name)
 	if err != nil {
 		return nil, err
@@ -109,7 +114,7 @@ func ReadUserFile(dir, name string, uid int, sid string, limit int64) ([]byte, e
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err == nil && int64(len(data)) > limit {
-		err = fmt.Errorf("user file exceeds %d bytes", limit)
+		err = fmt.Errorf("%s exceeds %d bytes", name, limit)
 	}
 	return data, err
 }

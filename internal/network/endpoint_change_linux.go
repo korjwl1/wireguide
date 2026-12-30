@@ -38,8 +38,8 @@ func (m *LinuxManager) verifyEndpointRoute(c EndpointChange) error {
 	return nil
 }
 
-// Only the full-tunnel policy table has per-endpoint throw routes. Keep
-// the crash journal in sync with both the staged and committed sets.
+// SwitchEndpoint moves the endpoint's throw route, which only the full-tunnel
+// policy table has. The crash journal records it before and after the switch.
 func (m *LinuxManager) SwitchEndpoint(c EndpointChange, apply func() error) error {
 	if !c.FullTunnel {
 		if err := m.verifyEndpointRoute(c); err != nil {

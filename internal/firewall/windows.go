@@ -578,7 +578,7 @@ func (f *WindowsFirewall) addEndpointFilterLocked(ip net.IP) (uint64, error) {
 // AddKillSwitchTunnel installs Permit-tunnel + Permit-endpoint filters
 // for one tunnel into the active kill-switch filter set. No-op if the
 // kill switch isn't enabled. Safe to call multiple times for the same
-// name. Replace changed endpoints in the same transaction as their permits.
+// name: if the endpoints changed, one transaction replaces the old permits.
 func (f *WindowsFirewall) AddKillSwitchTunnel(interfaceName string, _ []string, endpoints []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -2,7 +2,7 @@ package tunnel
 
 import "fmt"
 
-// SetPinInterface enables or disables -ifscope bypass route pinning on macOS.
+// SetPinInterface enables or disables bypass route pinning on macOS.
 // The setting is stored on the Manager and propagated to every active
 // tunnel's NetworkManager, as well as any future tunnels created via Connect.
 //

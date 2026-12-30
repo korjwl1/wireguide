@@ -21,28 +21,41 @@ const (
 	ddnsSettle       = 4 * time.Minute
 	ddnsTimeout      = 4 * time.Second
 	ddnsHostsPerPoll = 4
+	// WireGuard's REJECT_AFTER_TIME. Past this age a session carries nothing,
+	// so sending to a live peer always completes a new handshake.
+	ddnsSessionLife = 180 * time.Second
+	// Three handshake initiations of 148 bytes. WireGuard repeats an
+	// unanswered one every five seconds, so one lost packet is not enough.
+	ddnsUnanswered = 3 * 148
 )
 
-// One worker shares the existing metadata scan with ping health. DNS waits
-// never hold connectMu or delay ping probes. Every result is scoped to a
-// session, a peer and its last committed address.
 type ddnsSession struct{ name, epoch string }
+
+// ddnsSubject scopes a lookup result to a session, a peer and the address
+// last set for it.
 type ddnsSubject struct {
 	session ddnsSession
 	peer    tunnel.DynamicPeer
 }
+
 type ddnsCheck struct {
 	next     time.Time
 	pending  netip.Addr
 	failures int
 }
 
+// ddnsWatch runs in its own goroutine, fed by the ping health scan, so a slow
+// lookup never holds connectMu or delays a ping probe.
 type ddnsWatch struct {
 	clock   func() time.Time
 	checks  map[ddnsSubject]ddnsCheck
 	peers   func(ddnsSession) []tunnel.DynamicPeer
 	allowed func(ddnsSession) bool
 	lookup  func(context.Context, string) ([]netip.Addr, error)
+	// roamed reports a peer that moved on its own, with its last handshake.
+	roamed func(tunnel.DynamicPeer) (netip.AddrPort, time.Time)
+	// observe runs before a lookup; the result says whether DNS answered.
+	observe func(ddnsSession) func(answered bool)
 	apply   func(context.Context, ddnsSession, tunnel.DynamicPeer, netip.Addr) error
 }
 
@@ -63,6 +76,30 @@ func chooseDDNSAddress(current netip.Addr, answers []netip.Addr) netip.Addr {
 		}
 	}
 	return best
+}
+
+// chooseDDNSTarget returns the address to confirm for peer, if any. Every
+// handshake proves a roamed address, so DNS overrides it only after it has
+// stopped answering. If DNS names the same address, the route and firewall
+// permit still have to follow the peer there.
+func chooseDDNSTarget(peer tunnel.DynamicPeer, handshake, now time.Time, answers []netip.Addr) netip.Addr {
+	current := peer.Endpoint.Addr()
+	if !peer.Roamed.IsValid() {
+		return chooseDDNSAddress(current, answers)
+	}
+	named := func(ip netip.Addr) bool {
+		return slices.ContainsFunc(answers, func(answer netip.Addr) bool { return answer.Unmap() == ip })
+	}
+	if ip := peer.Roamed.Addr(); ip != current && peer.Roamed.Port() == peer.Endpoint.Port() && named(ip) {
+		return ip
+	}
+	if now.Sub(handshake) <= ddnsSessionLife {
+		return netip.Addr{}
+	}
+	if named(current) {
+		return current
+	}
+	return chooseDDNSAddress(current, answers)
 }
 
 func (w *ddnsWatch) poll(ctx context.Context, sessions []ddnsSession) {
@@ -110,6 +147,7 @@ func (w *ddnsWatch) poll(ctx context.Context, sessions []ddnsSession) {
 			delete(live, k)
 			continue
 		}
+		answered := w.observe(k.session)
 		if !lookedUp {
 			lookupCtx, cancel := context.WithTimeout(ctx, ddnsTimeout)
 			var err error
@@ -126,8 +164,15 @@ func (w *ddnsWatch) poll(ctx context.Context, sessions []ddnsSession) {
 		// Measure confirmation spacing from the response, including slow DNS
 		// and time spent on other names in this sweep.
 		observed := w.clock()
+		answered(len(answers) > 0)
 		check := live[k]
-		candidate := chooseDDNSAddress(k.peer.Endpoint.Addr(), answers)
+		peer := k.peer
+		var candidate netip.Addr
+		if len(answers) > 0 {
+			var handshake time.Time
+			peer.Roamed, handshake = w.roamed(peer)
+			candidate = chooseDDNSTarget(peer, handshake, observed, answers)
+		}
 		switch {
 		case len(answers) == 0:
 			check.pending = netip.Addr{}
@@ -145,7 +190,7 @@ func (w *ddnsWatch) poll(ctx context.Context, sessions []ddnsSession) {
 				delete(live, k)
 				continue
 			}
-			err := w.apply(ctx, k.session, k.peer, candidate)
+			err := w.apply(ctx, k.session, peer, candidate)
 			check = ddnsCheck{next: w.clock().Add(ddnsInterval)}
 			if err == nil {
 				// The next snapshot contains the new address. Transfer the
@@ -172,8 +217,78 @@ func (h *Helper) newDDNSWatch() ddnsWatch {
 			// try a public fallback or suspend a protection to force a lookup.
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		apply: h.applyDDNS,
+		roamed:  h.manager.RoamedEndpoint,
+		observe: h.observeDDNS,
+		apply:   h.applyDDNS,
 	}
+}
+
+// ddnsStatus is a package var so tests can present a session without a device.
+var ddnsStatus = func(h *Helper, name string) *tunnel.ConnectionStatus { return h.manager.StatusFor(name) }
+
+// ddnsOutage is the state of an expired session just before a lookup failed.
+type ddnsOutage struct {
+	epoch     string
+	handshake time.Time
+	tx        int64
+	held      bool // already logged that a firewall protection is in the way
+}
+
+// observeDDNS remembers a failed lookup if the session was already expired.
+// DNS that depends on the tunnel fails together with it, and then only a new
+// connection can look the hostname up again.
+func (h *Helper) observeDDNS(s ddnsSession) func(bool) {
+	before, now := ddnsStatus(h, s.name), time.Now()
+	return func(answered bool) {
+		h.ddnsMu.Lock()
+		defer h.ddnsMu.Unlock()
+		previous := h.ddnsOutages[s.name]
+		delete(h.ddnsOutages, s.name)
+		if answered || before == nil || before.CounterEpoch != s.epoch || now.Sub(before.LastHandshakeTime) <= ddnsSessionLife {
+			return
+		}
+		if h.ddnsOutages == nil {
+			h.ddnsOutages = make(map[string]ddnsOutage)
+		}
+		h.ddnsOutages[s.name] = ddnsOutage{s.epoch, before.LastHandshakeTime, before.TxBytes, previous.held && previous.epoch == s.epoch}
+	}
+}
+
+// ddnsStranded reports a tunnel that needs a new connection to reach its
+// peer: DNS failed, and the peer has not answered what was sent since. An
+// idle tunnel or a DNS outage next to a working tunnel does not qualify.
+//
+// A reconnect lifts the kill switch and DNS protection until it finishes or
+// fails, over and over while the peer is away. Blocking traffic in exactly
+// that situation is what they are for, so with either one on the tunnel is
+// left alone and reconnecting stays the user's decision.
+func (h *Helper) ddnsStranded(name string) bool {
+	h.ddnsMu.Lock()
+	outage, failed := h.ddnsOutages[name]
+	h.ddnsMu.Unlock()
+	if !failed {
+		return false
+	}
+	st := ddnsStatus(h, name)
+	if st == nil || st.CounterEpoch != outage.epoch || !st.LastHandshakeTime.Equal(outage.handshake) || st.TxBytes-outage.tx < ddnsUnanswered {
+		return false
+	}
+	h.mu.Lock()
+	protected := h.killSwitchWanted || h.dnsProtectionWanted
+	h.mu.Unlock()
+	if !protected && !h.firewall.IsKillSwitchEnabled() {
+		return true
+	}
+	if !outage.held {
+		slog.Warn("DDNS: peer and DNS are unreachable; not reconnecting because the kill switch or DNS protection is on", "tunnel", name)
+		outage.held = true
+		h.ddnsMu.Lock()
+		if h.ddnsOutages[name].epoch == outage.epoch {
+			h.ddnsOutages[name] = outage
+		}
+		h.ddnsMu.Unlock()
+	}
+	return false
 }
 
 func (h *Helper) ddnsLoop() {

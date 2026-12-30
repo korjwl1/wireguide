@@ -432,7 +432,7 @@ func tunnelAllowedIPs(cfg *domain.WireGuardConfig) []string {
 // (automation, legacy reconnect) would route the machine's own LAN —
 // gateway and resolver included — into the tunnel.
 func overlapsLocalNetwork(cfg *domain.WireGuardConfig) (cidr string, addr net.IP, ok bool) {
-	if cfg != nil && strings.EqualFold(cfg.Interface.Table, "off") {
+	if cfg != nil && cfg.Interface.RoutesDisabled() {
 		return "", nil, false
 	}
 	return localOverlapProbe(tunnelAllowedIPs(cfg))

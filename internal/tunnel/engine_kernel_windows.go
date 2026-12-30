@@ -35,7 +35,7 @@ var kernelLoggerOnce sync.Once
 // newKernelEngine creates and configures a WireGuardNT adapter. It does not
 // bring the adapter up; Engine.Start does that after the connect phases have
 // installed firewall rules.
-func newKernelEngine(cfg, resolved *config.WireGuardConfig, resolvedEndpointIPs, resolvedEndpoints []string) (*Engine, error) {
+func newKernelEngine(cfg, resolved *config.WireGuardConfig, resolvedEndpoints []string) (*Engine, error) {
 	api, err := wireguardnt.Default()
 	if err != nil {
 		return nil, fmt.Errorf("loading WireGuardNT library: %w", err)
@@ -72,10 +72,9 @@ func newKernelEngine(cfg, resolved *config.WireGuardConfig, resolvedEndpointIPs,
 	slog.Info("WireGuardNT kernel adapter created", "interface", name)
 
 	return &Engine{
-		kernel:              &kernelEngine{adapter: adapter, ifaceName: name},
-		ifaceName:           name,
-		resolvedEndpointIPs: resolvedEndpointIPs,
-		resolvedEndpoints:   resolvedEndpoints,
+		kernel:            &kernelEngine{adapter: adapter, ifaceName: name},
+		ifaceName:         name,
+		resolvedEndpoints: resolvedEndpoints,
 	}, nil
 }
 
@@ -240,30 +239,4 @@ func (e *kernelEngine) Status(tunnelName string, connectedAt time.Time) (*Connec
 		status.LastHandshake = domain.FormatDuration(time.Since(status.LastHandshakeTime))
 	}
 	return status, nil
-}
-
-func (e *kernelEngine) CurrentEndpointIPs() ([]string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.adapter == nil {
-		return nil, errors.New("kernel WireGuard adapter is closed")
-	}
-	snapshot, err := e.adapter.Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]struct{}, len(snapshot.Peers))
-	endpoints := make([]string, 0, len(snapshot.Peers))
-	for _, peer := range snapshot.Peers {
-		if !peer.Endpoint.IsValid() {
-			continue
-		}
-		host := peer.Endpoint.Addr().Unmap().String()
-		if _, ok := seen[host]; ok {
-			continue
-		}
-		seen[host] = struct{}{}
-		endpoints = append(endpoints, host)
-	}
-	return endpoints, nil
 }
