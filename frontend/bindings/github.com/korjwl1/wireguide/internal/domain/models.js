@@ -153,8 +153,8 @@ export class ConnectionStatus {
         }
         if (/** @type {any} */(false)) {
             /**
-             * WantedTunnels includes reconnect and crash-restore intent, including
-             * intervals with no transport. It is not an indication of connectivity.
+             * WantedTunnels lists tunnels the helper keeps up or will reconnect or
+             * restore, even while they are down.
              * @member
              * @type {string[] | undefined}
              */

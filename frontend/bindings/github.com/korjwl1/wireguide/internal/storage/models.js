@@ -209,7 +209,7 @@ export class Settings {
         }
         if (!("pin_interface" in $$source)) {
             /**
-             * pin bypass routes to upstream interface (-ifscope)
+             * pin bypass routes to upstream interface (macOS)
              * @member
              * @type {boolean}
              */

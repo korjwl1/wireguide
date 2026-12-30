@@ -388,9 +388,8 @@ export function GetTunnelDynamicDNS(name) {
 }
 
 /**
- * GetTunnelHealthCheck returns the tunnel's handshake health-check override:
- * "on", "off" or "inherit" (follow the global setting). Missing or unknown
- * values read as "inherit".
+ * GetTunnelHealthCheck returns the tunnel's connection-check override: "on",
+ * "off" or "inherit" (follow the global setting).
  * @param {string} name
  * @returns {$CancellablePromise<string>}
  */
@@ -754,7 +753,7 @@ export function SetLogLevel(level) {
 }
 
 /**
- * SetPinInterface enables or disables -ifscope bypass route pinning.
+ * SetPinInterface enables or disables bypass route pinning.
  * @param {boolean} enabled
  * @returns {$CancellablePromise<void>}
  */
@@ -783,11 +782,9 @@ export function SetTunnelDynamicDNS(name, enabled) {
 }
 
 /**
- * SetTunnelHealthCheck persists the tunnel's health-check override in its
- * .meta.json sidecar. "inherit" is stored as the absent field, so a tunnel
- * that never overrode the setting keeps a byte-identical sidecar. The helper
- * checks the sidecar before a stale retry, so a change applies without
- * reconnecting.
+ * SetTunnelHealthCheck persists the tunnel's connection-check override. The
+ * helper reads it before each handshake-based reconnect, so a change applies
+ * to the current connection.
  * @param {string} name
  * @param {string} value
  * @returns {$CancellablePromise<void>}
@@ -849,12 +846,13 @@ export function SplitDNSSupported() {
 }
 
 /**
- * TunnelExists reports whether a tunnel with the given name is stored.
- * @param {string} name
- * @returns {$CancellablePromise<boolean>}
+ * UniqueTunnelName turns a file's base name into a valid tunnel name that no
+ * stored tunnel uses, adding "-1", "-2", … when it is taken.
+ * @param {string} raw
+ * @returns {$CancellablePromise<string>}
  */
-export function TunnelExists(name) {
-    return $Call.ByID(1252108931, name);
+export function UniqueTunnelName(raw) {
+    return $Call.ByID(2002521975, raw);
 }
 
 /**

@@ -265,8 +265,8 @@ func (s *TunnelService) GetTunnelDetail(name string) (*domain.WireGuardConfig, e
 	return s.tunnelStore.Load(name)
 }
 
-// The helper retains a configuration during reconnect backoff or pending
-// restoration even if the transport has disappeared. Both states block edits.
+// isActiveTunnel reports whether name is connected, reconnecting or waiting to
+// be restored by the helper.
 func (s *TunnelService) isActiveTunnel(name string) (bool, error) {
 	var resp ipc.ActiveTunnelsResponse
 	if err := s.call(ipc.MethodActiveTunnels, nil, &resp); err != nil {
@@ -359,11 +359,6 @@ func isMethodNotFound(err error) bool {
 		return coded.Code == ipc.ErrCodeMethodNotFound
 	}
 	return false
-}
-
-// TunnelExists reports whether a tunnel with the given name is stored.
-func (s *TunnelService) TunnelExists(name string) bool {
-	return s.tunnelStore.Exists(name)
 }
 
 func (s *TunnelService) confirmDisconnectedRetry(err error, name string) (bool, *ipc.Client) {

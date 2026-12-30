@@ -31,7 +31,7 @@
   import { errText } from './lib/errors.js';
   import { createEventScope } from './lib/event-scope.js';
   import { joinNotes } from './lib/toast-notes.js';
-  import { uniqueImportName, fileBase64, checkImportSize, warningText, importedToast, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
+  import { fileBase64, checkImportSize, warningText, importedToast, MAX_CONFIG_BYTES, MAX_ZIP_BYTES, MAX_QR_BYTES } from './lib/imports.js';
   import { t, setLanguage, detectLanguage } from './i18n/index.js';
   import { TunnelService } from '../bindings/github.com/korjwl1/wireguide/internal/app';
   import Icon from './lib/Icon.svelte';
@@ -316,10 +316,6 @@
     showToast(text, ms);
   }
 
-  function uniqueName(baseName) {
-    return uniqueImportName(baseName, name => TunnelService.TunnelExists(name));
-  }
-
   // Show zip import result modal.
   function showZipResults(results) {
     zipResults = results;
@@ -361,7 +357,7 @@
         return;
       }
       const baseName = await TunnelService.BaseName(path);
-      const name = await uniqueName(baseName);
+      const name = await TunnelService.UniqueTunnelName(baseName);
       const info = await TunnelService.ImportConfig(name, content);
       showImported(name, info);
       await refreshTunnels(TunnelService);
@@ -376,7 +372,7 @@
   async function importQRFromPath(path) {
     try {
       const baseName = await TunnelService.BaseName(path);
-      const name = await uniqueName(baseName || 'tunnel');
+      const name = await TunnelService.UniqueTunnelName(baseName);
       const info = await TunnelService.ImportQRFromPath(path, name);
       showImported(name, info);
       await refreshTunnels(TunnelService);
@@ -390,8 +386,8 @@
     if (!file) return;
     try {
       const data = await fileBase64(file, MAX_QR_BYTES);
-      const baseName = file.name.replace(/\.[^.]+$/, '') || 'tunnel';
-      const name = await uniqueName(baseName);
+      const baseName = file.name.replace(/\.[^.]+$/, '');
+      const name = await TunnelService.UniqueTunnelName(baseName);
       const info = await TunnelService.ImportQRFromBytes(data, name);
       showImported(name, info);
       await refreshTunnels(TunnelService);
@@ -412,7 +408,7 @@
         showToast($t('app.invalid_config') + ': ' + errors[0]);
         return;
       }
-      const name = await uniqueName(baseName);
+      const name = await TunnelService.UniqueTunnelName(baseName);
       const info = await TunnelService.ImportConfig(name, content);
       showImported(name, info);
       await refreshTunnels(TunnelService);
