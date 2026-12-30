@@ -9,6 +9,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"golang.zx2c4.com/wireguard/wgctrl"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 func (m *LinuxManager) AddRoutes(ifaceName string, allowedIPs []string, fullTunnel bool, endpointIPs []string, tableCfg string, fwmarkCfg string) error {
@@ -122,6 +125,17 @@ func ruleExists(proto string, marker string) bool {
 	return strings.Contains(string(out), marker)
 }
 
+// setFirewallMark does what `wg set <iface> fwmark` does, for the kernel
+// module and for wireguard-go, without needing wireguard-tools installed.
+func setFirewallMark(ifaceName string, mark int) error {
+	client, err := wgctrl.New()
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.ConfigureDevice(ifaceName, wgtypes.Config{FirewallMark: &mark})
+}
+
 func (m *LinuxManager) addFullTunnelRoutesWithConfig(ifaceName string, endpoints []string, table, fwmark int) error {
 	// wg-quick-compatible fwmark-based policy routing:
 	// 1. Set fwmark on WireGuard socket so its encrypted packets bypass the policy rule
@@ -153,7 +167,7 @@ func (m *LinuxManager) addFullTunnelRoutesWithConfig(ifaceName string, endpoints
 	// Step 1: Set fwmark on WireGuard socket (critical -- without this,
 	// encrypted WG packets are unmarked and match the policy rule, creating
 	// a routing loop that kills all connectivity).
-	if err := runCmd("wg", "set", ifaceName, "fwmark", fwmarkStr); err != nil {
+	if err := setFirewallMark(ifaceName, fwmark); err != nil {
 		return fmt.Errorf("setting fwmark on %s: %w", ifaceName, err)
 	}
 
