@@ -73,6 +73,7 @@ go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -clean=t
 - `internal/wireguardnt/` — Windows WireGuardNT kernel backend
 - `internal/autostart/`, `internal/sysexec/`, `internal/version/` — Launch at login, platform process spawning, build identity
 - `tools/updatesign/` — Release signing key and `SHA256SUMS` signature tool
+- `tools/update-cask.sh` — Points the Homebrew cask at a published release
 - `frontend/` — Svelte UI
 
 ### Package boundaries
