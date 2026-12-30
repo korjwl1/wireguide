@@ -17,7 +17,7 @@ func watchTestContent(dns string) string {
 }
 
 func updateWatched(s *TunnelStore, name, content, file, sum string) error {
-	cfg, err := ParseValidConfig(content)
+	cfg, err := config.ParseValid(content)
 	if err != nil {
 		return err
 	}
@@ -133,24 +133,24 @@ func TestAdoptWatchedComparesCanonicalConfig(t *testing.T) {
 	same := "# synced copy\n[interface]\nprivatekey=" + manual.Interface.PrivateKey +
 		"\n\naddress = 10.0.0.2/24\ndns = 1.1.1.1\n\n[Peer]\nPublicKey = " + manual.Peers[0].PublicKey +
 		"\nAllowedIPs = 0.0.0.0/0\nEndpoint = vpn.example.com:51820\n"
-	if err := s.AdoptWatched(manual.Name, watchTestContent("9.9.9.9"), "/sync/test-vpn.conf", "h", "/sync"); !errors.Is(err, ErrNameInUse) {
+	if err := s.AdoptWatched(manual.Name, watchTestContent("9.9.9.9"), "/sync/test-vpn.conf", "h"); !errors.Is(err, ErrNameInUse) {
 		t.Fatalf("adopting different content = %v, want ErrNameInUse", err)
 	}
 	if meta, _ := s.LoadMeta(manual.Name); meta.WatchFile != "" {
 		t.Fatalf("rejected adoption changed metadata: %+v", meta)
 	}
-	if err := s.AdoptWatched(manual.Name, same, "/sync/test-vpn.conf", "h", "/sync"); err != nil {
+	if err := s.AdoptWatched(manual.Name, same, "/sync/test-vpn.conf", "h"); err != nil {
 		t.Fatalf("adopting identical config: %v", err)
 	}
 	if meta, _ := s.LoadMeta(manual.Name); meta.WatchFile != "/sync/test-vpn.conf" || meta.WatchSHA256 != "h" || meta.CreatedUnix == 0 {
 		t.Fatalf("adopted metadata = %+v", meta)
 	}
 	// Another file of the same folder cannot take it over…
-	if err := s.AdoptWatched(manual.Name, same, "/sync/Test-VPN.conf", "h", "/sync"); !errors.Is(err, ErrNameInUse) {
+	if err := s.AdoptWatched(manual.Name, same, "/sync/Test-VPN.conf", "h"); !errors.Is(err, ErrNameInUse) {
 		t.Fatalf("second file adopted a managed tunnel: %v", err)
 	}
 	// …but a file of a new watch folder may adopt one left from the old folder.
-	if err := s.AdoptWatched(manual.Name, same, "/new/test-vpn.conf", "h", "/new"); err != nil {
+	if err := s.AdoptWatched(manual.Name, same, "/new/test-vpn.conf", "h"); err != nil {
 		t.Fatalf("adopting from a new folder: %v", err)
 	}
 }

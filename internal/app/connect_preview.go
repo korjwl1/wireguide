@@ -26,22 +26,12 @@ func (s *TunnelService) GetLANOverlaps(ranges []string) []LANOverlap {
 	}
 	locals := network.LocalPhysicalAddrs()
 	for _, cidr := range ranges {
-		if ip, hit := network.LocalNetworkOverlapIn(cidr, locals); hit {
-			out = append(out, LANOverlap{Range: strings.TrimSpace(cidr), Network: localNetworkOf(ip, locals)})
+		if local, hit := network.LocalNetworkOverlapIn(cidr, locals); hit {
+			onLink := net.IPNet{IP: local.IP.Mask(local.Mask), Mask: local.Mask}
+			out = append(out, LANOverlap{Range: strings.TrimSpace(cidr), Network: onLink.String()})
 		}
 	}
 	return out
-}
-
-// localNetworkOf renders the on-link network of the local address ip, or the
-// bare address when it is not in locals.
-func localNetworkOf(ip net.IP, locals []*net.IPNet) string {
-	for _, l := range locals {
-		if l != nil && l.IP.Equal(ip) {
-			return (&net.IPNet{IP: l.IP.Mask(l.Mask), Mask: l.Mask}).String()
-		}
-	}
-	return ip.String()
 }
 
 // SplitDNSSupported reports whether this platform can apply a config with

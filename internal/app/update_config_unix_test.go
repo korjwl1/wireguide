@@ -5,8 +5,6 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,32 +17,13 @@ import (
 // returns the duplicate-Address diagnostics, but only when the Address IPs
 // changed, so a DNS-only edit of a bundle tunnel stays quiet.
 func TestUpdateConfigReportsSharedAddressOnlyWhenChanged(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "wgu-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	addr := filepath.Join(dir, "s")
-	l, err := ipc.Listen(addr, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := ipc.NewServer(l)
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) {
-		return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil
-	})
-	server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) {
-		return ipc.ActiveTunnelsResponse{}, nil
-	})
 	store := storage.NewTunnelStore(t.TempDir())
-	serveTestEdits(server, store)
-	go server.Serve()
-	defer server.Shutdown()
-	client, err := ipc.NewClient(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) {
+			return ipc.ActiveTunnelsResponse{}, nil
+		})
+		serveTestEdits(server, store)
+	})
 
 	s := &TunnelService{tunnelStore: store, clients: ipc.NewClientHolder(client)}
 	for name, a := range map[string]string{"home": "10.66.66.2/32", "office": "10.66.66.2/32", "lab": "10.9.9.9/32"} {
@@ -86,31 +65,15 @@ func serveTestEdits(server *ipc.Server, store *storage.TunnelStore) {
 }
 
 func TestUpdateConfigWithoutCommitSupportKeepsOriginal(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "wgu-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	addr := filepath.Join(dir, "s")
-	l, err := ipc.Listen(addr, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := ipc.NewServer(l)
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) { return ipc.PingResponse{Version: "1.8"}, nil })
-	server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) { return ipc.ActiveTunnelsResponse{}, nil })
-	go server.Serve()
-	defer server.Shutdown()
-	c, err := ipc.NewClient(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
+	c := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) { return ipc.PingResponse{Version: "1.8"}, nil })
+		server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) { return ipc.ActiveTunnelsResponse{}, nil })
+	})
 	s := &TunnelService{tunnelStore: storage.NewTunnelStore(t.TempDir()), clients: ipc.NewClientHolder(c)}
 	if _, err := s.ImportConfig("office", watchConf("1.1.1.1")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.UpdateConfig("office", watchConf("9.9.9.9")); err == nil || !strings.Contains(err.Error(), "updated helper") {
+	if _, err := s.UpdateConfig("office", watchConf("9.9.9.9")); err == nil || !strings.Contains(err.Error(), "too old") {
 		t.Fatalf("missing upgrade error: %v", err)
 	}
 	if cfg, err := s.tunnelStore.Load("office"); err != nil || cfg.Interface.DNS[0] != "1.1.1.1" {

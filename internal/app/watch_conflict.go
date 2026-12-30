@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -34,8 +35,12 @@ func isSyncConflictCopy(base string, hasOriginal func(name string) bool) bool {
 	if strings.Contains(strings.ToLower(base), ".sync-conflict-") {
 		return true
 	}
-	if m := numberedCopyPattern.FindStringSubmatch(base); m != nil && hasOriginal(m[1]) {
-		return true
-	}
-	return false
+	m := numberedCopyPattern.FindStringSubmatch(base)
+	return m != nil && hasOriginal(m[1])
+}
+
+// numberedSibling reports whether file name is a numbered copy of original.
+func numberedSibling(name, original string) bool {
+	m := numberedCopyPattern.FindStringSubmatch(strings.TrimSuffix(name, filepath.Ext(name)))
+	return m != nil && m[1] == strings.TrimSuffix(original, filepath.Ext(original))
 }

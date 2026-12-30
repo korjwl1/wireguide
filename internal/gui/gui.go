@@ -339,11 +339,15 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	}
 
 	// Watch folder (issue #60): imports run in the GUI because the folder
-	// and the tunnel configs belong to the user. Folder changes arrive as
-	// file events; a full rescan runs on start, on settings changes (the
-	// Settings patch and config.json edits), on system wake and on network
-	// changes, so changes a network mount never reported are picked up.
-	// The config watcher reports the resulting tunnel changes to the frontend.
+	// and the tunnel configs belong to the user. The config watcher reports
+	// the resulting tunnel changes to the frontend.
+	watchFolder := func() (string, error) {
+		s, err := settingsStore.Load()
+		if err != nil {
+			return "", err
+		}
+		return s.WatchFolder, nil
+	}
 	folderWatcher := wgapp.NewFolderWatcher(tunnelService, storage.NewWatchFolderState(paths.ConfigDir))
 	tunnelService.SetFolderWatcher(folderWatcher)
 	app.Event.OnApplicationEvent(events.Common.SystemDidWake, func(*application.ApplicationEvent) {
@@ -386,19 +390,19 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	// Watch config.json + the tunnels dir so external changes (the CLI)
 	// reflect in a running GUI. Shares the shutdown channel/WaitGroup.
 	healthWg.Add(1)
-	startConfigWatcher(app, configFilePath(paths.ConfigDir), paths.TunnelsDir, folderWatcher.Rescan, healthDone, &healthWg)
+	startConfigWatcher(app, configFilePath(paths.ConfigDir), paths.TunnelsDir, func() {
+		// Saving an unrelated setting must not re-read every watched file.
+		if folder, err := watchFolder(); err != nil || folder != folderWatcher.Status().Folder {
+			folderWatcher.Rescan()
+		}
+	}, healthDone, &healthWg)
 
 	// A filesystem call on an unmounted network share can outlive
 	// shutdown. Bound the wait separately from the other GUI workers.
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		folderWatcher.Run(func() string {
-			if s, err := settingsStore.Load(); err == nil && s != nil {
-				return s.WatchFolder
-			}
-			return ""
-		}, func(status wgapp.WatchFolderStatus) {
+		folderWatcher.Run(watchFolder, func(status wgapp.WatchFolderStatus) {
 			if !appQuitting.Load() {
 				app.Event.Emit("watch_folder_status", status)
 			}

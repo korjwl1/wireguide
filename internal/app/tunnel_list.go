@@ -37,21 +37,10 @@ func (s *TunnelService) ListTunnelsLocal() ([]TunnelInfo, error) {
 		if len(cfg.Peers) > 0 {
 			endpoint = cfg.Peers[0].Endpoint
 		}
-		notes := ""
-		latencyProbeTarget := ""
-		folderManaged := false
-		if meta != nil {
-			notes = meta.Notes
-			latencyProbeTarget = meta.LatencyProbeTarget
-			folderManaged = watchFolder != "" && meta.WatchFile != "" && filepath.Dir(meta.WatchFile) == watchFolder
-		}
 		// Date-added: the stamped creation time (survives edits, issue #17);
 		// mtime fallback only for tunnels created before stamping existed.
 		// meta is already loaded — no second sidecar read.
-		created := int64(0)
-		if meta != nil {
-			created = meta.CreatedUnix
-		}
+		created := meta.CreatedUnix
 		if created == 0 {
 			created = s.tunnelStore.ModTimeUnix(name)
 		}
@@ -59,13 +48,13 @@ func (s *TunnelService) ListTunnelsLocal() ([]TunnelInfo, error) {
 		result = append(result, TunnelInfo{
 			Name:               name,
 			Endpoint:           endpoint,
-			Notes:              notes,
-			LatencyProbeTarget: latencyProbeTarget,
+			Notes:              meta.Notes,
+			LatencyProbeTarget: meta.LatencyProbeTarget,
 			CreatedAtUnix:      created,
 			LastUsedUnix:       lastUsed[name],
 			DNSMode:            dnsMode.Mode,
 			DNSDomains:         dnsMode.Domains,
-			FolderManaged:      folderManaged,
+			FolderManaged:      meta.WatchFile != "" && filepath.Dir(meta.WatchFile) == watchFolder,
 		})
 	}
 	return result, nil

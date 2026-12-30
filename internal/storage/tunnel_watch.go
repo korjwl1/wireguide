@@ -3,11 +3,8 @@ package storage
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"github.com/korjwl1/wireguide/internal/atomicfile"
 	"github.com/korjwl1/wireguide/internal/config"
@@ -43,11 +40,11 @@ var ErrNameInUse = errors.New("a tunnel with this name already exists")
 // already managed by a file inside folder is never taken over; one left over
 // from a previous watch folder may be. The check and the metadata write
 // happen under one store lock; the config itself is not rewritten.
-func (s *TunnelStore) AdoptWatched(name, content, file, sha256, folder string) error {
+func (s *TunnelStore) AdoptWatched(name, content, file, sha256 string) error {
 	if err := ValidateTunnelName(name); err != nil {
 		return err
 	}
-	incoming, err := ParseValidConfig(content)
+	incoming, err := config.ParseValid(content)
 	if err != nil {
 		return err
 	}
@@ -64,7 +61,7 @@ func (s *TunnelStore) AdoptWatched(name, content, file, sha256, folder string) e
 	if err != nil {
 		return err
 	}
-	if meta.WatchFile != "" && filepath.Dir(meta.WatchFile) == folder {
+	if filepath.Dir(meta.WatchFile) == filepath.Dir(file) {
 		return ErrNameInUse
 	}
 	if config.Serialize(incoming) != config.Serialize(stored) {
@@ -105,9 +102,6 @@ func (s *TunnelStore) WatchedTunnels() (map[string]WatchedTunnel, error) {
 	return out, nil
 }
 
-// maxWatchFolderStateSize bounds the watch-folder state read from disk.
-const maxWatchFolderStateSize = 4 << 20
-
 // WatchFolderState persists, per watch-folder file, the hash of the content
 // last observed for a managed tunnel, even if the update was deferred.
 // WatchSHA256 in the tunnel sidecar tracks the applied version. The
@@ -115,10 +109,7 @@ const maxWatchFolderStateSize = 4 << 20
 // recorded but no tunnel claims the file) from a file that was never
 // imported, so deleting an imported tunnel is not undone on the next scan.
 // Only the single GUI instance writes it.
-type WatchFolderState struct {
-	mu   sync.Mutex
-	path string
-}
+type WatchFolderState struct{ path string }
 
 // NewWatchFolderState returns the state store in configDir.
 func NewWatchFolderState(configDir string) *WatchFolderState {
@@ -132,22 +123,12 @@ type watchFolderStateFile struct {
 // Load returns file → SHA-256. A missing or corrupt file yields an empty map:
 // the worst outcome is that a deleted tunnel is imported once more.
 func (w *WatchFolderState) Load() (map[string]string, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	f, err := os.Open(w.path)
+	data, err := os.ReadFile(w.path)
 	if os.IsNotExist(err) {
 		return map[string]string{}, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxWatchFolderStateSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxWatchFolderStateSize {
-		return nil, fmt.Errorf("watch folder state exceeds %d bytes", maxWatchFolderStateSize)
 	}
 	var st watchFolderStateFile
 	if json.Unmarshal(data, &st) != nil || st.Imported == nil {
@@ -158,8 +139,6 @@ func (w *WatchFolderState) Load() (map[string]string, error) {
 
 // Save replaces the state with imported.
 func (w *WatchFolderState) Save(imported map[string]string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	data, err := json.MarshalIndent(watchFolderStateFile{Imported: imported}, "", "  ")
 	if err != nil {
 		return err

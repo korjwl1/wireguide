@@ -5,8 +5,6 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/korjwl1/wireguide/internal/ipc"
@@ -23,27 +21,10 @@ func epochRPCServiceWithDisconnect(t *testing.T, sample ConnectionStatus, discon
 
 func epochRPCServiceWithStatus(t *testing.T, status func() ConnectionStatus, disconnect func(json.RawMessage) (interface{}, error)) *TunnelService {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "wgce-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	address := filepath.Join(dir, "s")
-	listener, err := ipc.Listen(address, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := ipc.NewServer(listener)
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) { return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil })
-	server.Handle(ipc.MethodStatus, func(json.RawMessage) (interface{}, error) { return status(), nil })
-	server.Handle(ipc.MethodDisconnect, disconnect)
-	go server.Serve()
-	t.Cleanup(func() { server.Shutdown() })
-	client, err := ipc.NewClient(address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close() })
+	client := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodStatus, func(json.RawMessage) (interface{}, error) { return status(), nil })
+		server.Handle(ipc.MethodDisconnect, disconnect)
+	})
 	return NewTunnelService(nil, storage.NewSettingsStore(t.TempDir()), newTestHistoryStore(t), ipc.NewClientHolder(client))
 }
 

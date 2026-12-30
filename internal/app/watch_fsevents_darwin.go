@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"unsafe"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // fseventsLatency is how long FSEvents may hold events to coalesce them.
@@ -147,8 +149,20 @@ func (s *fseventsStream) deliver(path string, flags uint32) {
 // so a folder reached through a symlink (/var → /private/var) still matches.
 // APFS is usually case-insensitive, so the prefix is compared that way.
 func (s *fseventsStream) mapPath(path string) string {
-	if len(path) >= len(s.real) && strings.EqualFold(path[:len(s.real)], s.real) {
-		return s.root + path[len(s.real):]
+	// Compare whole components: the same name can be stored composed (NFC)
+	// or decomposed (NFD), which differ in length.
+	rest := path
+	for range strings.Count(s.real, "/") {
+		i := strings.IndexByte(rest[1:], '/')
+		if i < 0 {
+			rest = ""
+			break
+		}
+		rest = rest[1+i:]
+	}
+	prefix := path[:len(path)-len(rest)]
+	if strings.EqualFold(norm.NFC.String(prefix), norm.NFC.String(s.real)) {
+		return s.root + rest
 	}
 	return path
 }

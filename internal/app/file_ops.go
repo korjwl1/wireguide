@@ -142,13 +142,9 @@ func (s *TunnelService) UpdateConfig(name, content string) ([]config.Diagnostic,
 	if active {
 		return nil, fmt.Errorf("cannot edit connected tunnel %q — disconnect first", name)
 	}
-	cfg, err := config.Parse(content)
+	cfg, err := config.ParseValid(content)
 	if err != nil {
 		return nil, err
-	}
-	result := config.Validate(cfg)
-	if !result.IsValid() {
-		return nil, fmt.Errorf("validation failed: %s", strings.Join(result.ErrorMessages(), "; "))
 	}
 	cfg.Name = name
 	saved, loadErr := s.tunnelStore.Load(name)

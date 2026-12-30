@@ -104,7 +104,7 @@ func readImportFile(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
+	if !importableMode(info.Mode(), func() bool { return isCloudFile(f) }) {
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
 	if info.Size() > limit {

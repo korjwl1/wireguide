@@ -5,10 +5,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 
 	"github.com/korjwl1/wireguide/internal/atomicfile"
@@ -25,23 +23,14 @@ func editPaths(id string) (string, string) {
 	return base + ".tmp", base + "-meta.tmp"
 }
 
-// Check the original again after the RPC wait. A replacement of the same
-// name must not receive an edit prepared for an older profile.
+// profileDigest hashes a stored config. CommitEdit compares it with the hash
+// taken by StageEdit, so an edit never lands on a profile replaced meanwhile.
 func (s *TunnelStore) profileDigest(root *os.Root, name string) (string, error) {
-	f, err := s.openProfileFile(root, name+".conf")
+	data, err := s.readProfileFile(root, name+".conf", config.MaxConfigSize)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, config.MaxConfigSize+1))
-	if err != nil {
-		return "", err
-	}
-	if n > config.MaxConfigSize {
-		return "", fmt.Errorf("profile exceeds %d bytes", config.MaxConfigSize)
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 // StageEdit writes private files as the GUI user. The helper can then publish
@@ -83,7 +72,7 @@ func (s *TunnelStore) StageEdit(cfg *domain.WireGuardConfig, file, sum string) (
 			return edit, nil, ErrNotWatched
 		}
 		meta.WatchSHA256 = sum
-		data, err := json.MarshalIndent(meta, "", "  ")
+		data, err := encodeMeta(meta)
 		if err == nil {
 			err = atomicfile.WriteInRoot(root, sidecar, data, 0600)
 		}
@@ -156,21 +145,13 @@ func (s *TunnelStore) CommitEdit(edit domain.ProfileEdit) error {
 			return ErrNotWatched
 		}
 		meta.WatchSHA256 = edit.WatchSHA256
-		want, err := json.MarshalIndent(meta, "", "  ")
+		want, err := encodeMeta(meta)
 		if err != nil {
 			return err
 		}
-		f, err := s.openProfileFile(s.root, sidecar)
+		got, err := s.readProfileFile(s.root, sidecar, maxMetaSize)
 		if err != nil {
 			return err
-		}
-		got, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
-		f.Close()
-		if err != nil {
-			return err
-		}
-		if len(got) > 1<<20 {
-			return fmt.Errorf("metadata too large")
 		}
 		if !bytes.Equal(got, want) {
 			return ErrEditChanged

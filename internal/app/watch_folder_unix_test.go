@@ -37,49 +37,30 @@ type watchFixture struct {
 
 func newWatchFixture(t *testing.T) *watchFixture {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "wgw-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
 	f := &watchFixture{t: t, folder: filepath.Join(t.TempDir(), "sync")}
 	if err := os.Mkdir(f.folder, 0700); err != nil {
 		t.Fatal(err)
 	}
-	addr := filepath.Join(dir, "s")
-	l, err := ipc.Listen(addr, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := ipc.NewServer(l)
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) {
-		return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil
-	})
-	server.Handle(ipc.MethodActiveTunnels, func(raw json.RawMessage) (interface{}, error) {
-		var req ipc.ActiveTunnelsRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return nil, err
-		}
-		f.mu.Lock()
-		f.idleRequests = append(f.idleRequests, req.AwaitIdle)
-		names := slices.Clone(f.active)
-		fn := f.beforeReply
-		f.beforeReply = nil
-		f.mu.Unlock()
-		if fn != nil {
-			fn()
-		}
-		return ipc.ActiveTunnelsResponse{Names: names}, nil
-	})
 	store := storage.NewTunnelStore(t.TempDir())
-	serveTestEdits(server, store)
-	go server.Serve()
-	t.Cleanup(server.Shutdown)
-	client, err := ipc.NewClient(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close() })
+	client := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodActiveTunnels, func(raw json.RawMessage) (interface{}, error) {
+			var req ipc.ActiveTunnelsRequest
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			f.mu.Lock()
+			f.idleRequests = append(f.idleRequests, req.AwaitIdle)
+			names := slices.Clone(f.active)
+			fn := f.beforeReply
+			f.beforeReply = nil
+			f.mu.Unlock()
+			if fn != nil {
+				fn()
+			}
+			return ipc.ActiveTunnelsResponse{Names: names}, nil
+		})
+		serveTestEdits(server, store)
+	})
 
 	f.svc = &TunnelService{tunnelStore: store, clients: ipc.NewClientHolder(client)}
 	f.state = storage.NewWatchFolderState(t.TempDir())
@@ -122,6 +103,18 @@ func (f *watchFixture) flush() WatchFolderStatus {
 	}
 	f.watcher.publish(nil)
 	return f.watcher.Status()
+}
+
+// retry runs the retry that ObserveActive must have requested.
+func (f *watchFixture) retry() {
+	f.t.Helper()
+	select {
+	case <-f.watcher.retryCh:
+		f.watcher.retryWaiting()
+		f.watcher.publish(nil)
+	default:
+		f.t.Fatal("no retry requested")
+	}
 }
 
 func (f *watchFixture) event(name string, kind watchEventKind) {
@@ -260,6 +253,49 @@ func TestWatchFolderAdoptsIdenticalTunnelAndSkipsDifferentOne(t *testing.T) {
 	}
 }
 
+// Tunnel names are ASCII, so these file names lose what tells them apart.
+func TestWatchFolderNumbersNamesLostToSanitizing(t *testing.T) {
+	f := newWatchFixture(t)
+	f.start()
+	if _, err := f.svc.ImportConfig("VPN", watchConf("8.8.8.8")); err != nil {
+		t.Fatal(err)
+	}
+	f.write("집.conf", watchConf("1.1.1.1"))
+	f.write("회사.conf", watchConf("9.9.9.9"))
+	f.write("회사 VPN.conf", watchConf("9.9.9.10"))
+	if st := f.flush(); len(st.Files) != 0 {
+		t.Fatalf("status = %+v", st)
+	}
+	if got := f.tunnels(); !slices.Equal(got, []string{"VPN", "VPN-1", "tunnel", "tunnel-1"}) {
+		t.Fatalf("tunnels = %v", got)
+	}
+	if f.dns("VPN") != "8.8.8.8" || f.dns("VPN-1") != "9.9.9.10" || f.dns("tunnel") != "1.1.1.1" || f.dns("tunnel-1") != "9.9.9.9" {
+		t.Fatal("a file was imported into another tunnel")
+	}
+
+	// Each tunnel follows its own file, also after a restart.
+	f.restart()
+	f.start()
+	f.write("회사.conf", watchConf("9.9.9.11"))
+	if st := f.flush(); len(st.Files) != 0 || f.dns("tunnel-1") != "9.9.9.11" || f.dns("tunnel") != "1.1.1.1" || len(f.tunnels()) != 4 {
+		t.Fatalf("tunnels = %v status = %+v", f.tunnels(), st)
+	}
+
+	// Moving the setting to a copy of the folder adopts the same tunnels.
+	moved := filepath.Join(filepath.Dir(f.folder), "moved")
+	if err := os.CopyFS(moved, os.DirFS(f.folder)); err != nil {
+		t.Fatal(err)
+	}
+	f.folder = moved
+	f.start()
+	if st := f.flush(); len(st.Files) != 0 || len(f.tunnels()) != 4 {
+		t.Fatalf("tunnels = %v status = %+v", f.tunnels(), st)
+	}
+	if meta, _ := f.svc.tunnelStore.LoadMeta("tunnel-1"); meta.WatchFile != filepath.Join(moved, "회사.conf") {
+		t.Fatalf("adopted the wrong file: %+v", meta)
+	}
+}
+
 func TestWatchFolderDefersUpdateOfConnectedTunnel(t *testing.T) {
 	f := newWatchFixture(t)
 	f.start()
@@ -282,12 +318,7 @@ func TestWatchFolderDefersUpdateOfConnectedTunnel(t *testing.T) {
 	// The first status event without it does; the retry applies the change.
 	f.setActive()
 	f.watcher.ObserveActive(nil)
-	if len(f.watcher.retryCh) != 1 {
-		t.Fatal("no retry after disconnect")
-	}
-	<-f.watcher.retryCh
-	f.watcher.retryWaiting()
-	f.watcher.publish(nil)
+	f.retry()
 	if got := f.dns("lab"); got != "9.9.9.9" {
 		t.Fatalf("DNS after disconnect = %q", got)
 	}
@@ -371,8 +402,8 @@ func TestWatchFolderSurvivesFolderRemovalAndReturn(t *testing.T) {
 	f.watcher.handleEvent(watchEvent{Path: f.folder, Kind: watchRemoved})
 	f.event("a.conf", watchRemoved)
 	st := f.flush()
-	if st.Error == "" || f.watcher.watching != filepath.Dir(f.folder) {
-		t.Fatalf("missing folder: status=%+v watching=%q", st, f.watcher.watching)
+	if st.Error == "" || f.watcher.present || f.watcher.watcher == nil {
+		t.Fatalf("missing folder: status=%+v present=%v", st, f.watcher.present)
 	}
 
 	// Mounted again: the parent reports it and the folder is rescanned.
@@ -386,8 +417,8 @@ func TestWatchFolderSurvivesFolderRemovalAndReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.watcher.handleEvent(watchEvent{Path: f.folder, Kind: watchChanged})
-	if f.watcher.watching != f.folder {
-		t.Fatalf("watching %q after the folder returned", f.watcher.watching)
+	if !f.watcher.present || f.watcher.watcher == nil {
+		t.Fatal("not watching the folder after it returned")
 	}
 	st = f.flush()
 	if st.Error != "" || !f.svc.tunnelStore.Exists("c") {
@@ -418,96 +449,106 @@ func TestWatchFolderReloadFollowsSetting(t *testing.T) {
 	}
 }
 
-// TestWatchFolderRunWithRealEvents runs the real loop against the OS
-// watcher. It waits on the watcher's own signal, not on a sleep.
-func TestWatchFolderRunWithRealEvents(t *testing.T) {
-	f := newWatchFixture(t)
-	w := f.watcher
-	w.after = func(d time.Duration, fn func()) func() bool { return time.AfterFunc(d, fn).Stop }
-	w.quiet = 20 * time.Millisecond
-	settled := make(chan string, 64)
-	w.onSettled = func(name string) { settled <- name }
-	statuses := make(chan WatchFolderStatus, 64)
-	done := make(chan struct{})
-	finished := make(chan struct{})
+// runWatch runs the real loop with real OS events and timers on folder, and
+// returns once the watch is armed.
+func runWatch(t *testing.T, f *watchFixture, folder string) *FolderWatcher {
+	t.Helper()
+	w := NewFolderWatcher(f.svc, f.state)
+	w.quiet = 100 * time.Millisecond
+	open, opened := w.newEvents, make(chan struct{}, 1)
+	w.newEvents = func(path string, contents bool) (folderEvents, error) {
+		source, err := open(path, contents)
+		select {
+		case opened <- struct{}{}:
+		default:
+		}
+		return source, err
+	}
+	done, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
-		w.Run(func() string { return f.folder }, func(st WatchFolderStatus) {
-			select {
-			case statuses <- st:
-			default:
-			}
-		}, done)
+		w.Run(func() (string, error) { return folder, nil }, nil, done)
+	}()
+	t.Cleanup(func() { close(done); <-finished })
+	<-opened
+	return w
+}
+
+// A settings file that is briefly locked must not switch watching off.
+func TestWatchFolderKeepsFolderWhileSettingIsUnreadable(t *testing.T) {
+	f := newWatchFixture(t)
+	w := NewFolderWatcher(f.svc, f.state)
+	read, answer := make(chan struct{}), error(nil)
+	done, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		w.Run(func() (string, error) {
+			read <- struct{}{}
+			err := answer
+			answer = storage.ErrStoreBusy
+			return f.folder, err
+		}, nil, done)
 	}()
 	defer func() { close(done); <-finished }()
-	// No need to wait for Run to arm: it arms before its start rescan lists
-	// the folder, so the file below is seen either by the listing or as an
-	// event.
+	<-read // start: the folder is read
+	w.Rescan()
+	<-read // busy
+	w.Rescan()
+	<-read // the busy pass has been published by now
+	if st := w.Status(); st.Folder != f.folder || st.Error != "" {
+		t.Fatalf("status = %+v", st)
+	}
+}
 
-	waitFor := func(name string, ok func() bool) {
-		t.Helper()
-		deadline := time.After(10 * time.Second)
-		for {
-			select {
-			case got := <-settled:
-				if got == name && ok() {
-					return
-				}
-			case <-deadline:
-				t.Fatalf("%s was not handled", name)
-			}
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
 		}
 	}
+}
 
-	if err := os.WriteFile(filepath.Join(f.folder, "live.conf"), []byte(watchConf("1.1.1.1")), 0600); err != nil {
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("live.conf", func() bool { return f.svc.tunnelStore.Exists("live") })
+}
+
+// The real loop against the OS watcher, on every Unix backend.
+func TestWatchFolderRunWithRealEvents(t *testing.T) {
+	f := newWatchFixture(t)
+	w := runWatch(t, f, f.folder)
+	writeTestFile(t, filepath.Join(f.folder, "live.conf"), watchConf("1.1.1.1"))
+	waitFor(t, "import", func() bool { return f.svc.tunnelStore.Exists("live") })
 
 	// Write elsewhere and rename into place, as sync clients do.
 	tmp := filepath.Join(filepath.Dir(f.folder), "staged")
-	if err := os.WriteFile(tmp, []byte(watchConf("9.9.9.9")), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestFile(t, tmp, watchConf("9.9.9.9"))
 	if err := os.Rename(tmp, filepath.Join(f.folder, "live.conf")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("live.conf", func() bool { return f.dns("live") == "9.9.9.9" })
+	waitFor(t, "update", func() bool { return f.dns("live") == "9.9.9.9" })
 
 	// The folder goes away (status reports it) and comes back: the parent
 	// watch notices and the new file is imported without any trigger.
 	if err := os.RemoveAll(f.folder); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.After(10 * time.Second)
-	for {
-		select {
-		case st := <-statuses:
-			if st.Error == "" {
-				continue
-			}
-		case <-deadline:
-			t.Fatal("folder removal not reported")
-		}
-		break
-	}
+	waitFor(t, "removal status", func() bool { return w.Status().Error != "" })
 	if err := os.Mkdir(f.folder, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.folder, "back.conf"), []byte(watchConf("1.1.1.1")), 0600); err != nil {
-		t.Fatal(err)
-	}
-	waitFor("back.conf", func() bool { return f.svc.tunnelStore.Exists("back") })
+	writeTestFile(t, filepath.Join(f.folder, "back.conf"), watchConf("1.1.1.1"))
+	waitFor(t, "import after return", func() bool { return f.svc.tunnelStore.Exists("back") })
 }
 
 func TestValidateWatchFolder(t *testing.T) {
 	tunnels := t.TempDir()
 	other := t.TempDir()
-	if got, err := validateWatchFolder(other, tunnels); err != nil || got != other {
-		t.Fatalf("valid folder = %q, %v", got, err)
-	}
-	if got, err := validateWatchFolder("", tunnels); err != nil || got != "" {
-		t.Fatalf("disable = %q, %v", got, err)
+	if err := validateWatchFolder(other, tunnels); err != nil {
+		t.Fatal(err)
 	}
 	sub := filepath.Join(tunnels, "sub")
 	if err := os.Mkdir(sub, 0700); err != nil {
@@ -518,7 +559,7 @@ func TestValidateWatchFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{tunnels, sub, "relative/dir", file, filepath.Join(other, "missing")} {
-		if _, err := validateWatchFolder(bad, tunnels); err == nil {
+		if err := validateWatchFolder(bad, tunnels); err == nil {
 			t.Errorf("validateWatchFolder(%q) accepted", bad)
 		}
 	}

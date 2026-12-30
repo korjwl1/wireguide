@@ -48,10 +48,9 @@ func ValidateTunnelName(name string) error {
 }
 
 // SanitizeTunnelName turns a file's base name into a name ValidateTunnelName
-// accepts, matching the frontend's sanitizeImportName: runs of other
-// characters (and of '-') become one '-', leading/trailing '-' and spaces are
-// trimmed, the result is cut to 64 bytes and a reserved device name gets a
-// prefix.
+// accepts: runs of other characters (and of '-') become one '-',
+// leading/trailing '-' and spaces are trimmed, the result is cut to 64 bytes
+// and a reserved device name gets a prefix.
 func SanitizeTunnelName(raw string) string {
 	var b strings.Builder
 	lastDash := false

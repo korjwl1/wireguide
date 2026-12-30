@@ -45,12 +45,7 @@ func TestWatchFolderPendingDuringEdit(t *testing.T) {
 	f.write("lab.conf", watchConf("8.8.8.8"))
 	f.setActive()
 	f.watcher.ObserveActive(nil)
-	select {
-	case <-f.watcher.retryCh:
-		f.watcher.retryWaiting()
-	default:
-		t.Fatal("missing retry")
-	}
+	f.retry()
 	if got := f.dns("lab"); got != "1.1.1.1" {
 		t.Fatalf("disconnected during a write: committed %s with an active quiet timer", got)
 	}
@@ -125,8 +120,8 @@ func TestWatchFolderOverflowLostRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.watcher.handleWatchError(errWatchOverflow)
-	if f.watcher.present || f.watcher.watching != filepath.Dir(f.folder) {
-		t.Fatalf("lost root event + overflow: still present=%v, parent armed=%v", f.watcher.present, f.watcher.watching == filepath.Dir(f.folder))
+	if f.watcher.present || f.watcher.watcher == nil {
+		t.Fatalf("lost root event + overflow: still present=%v, parent armed=%v", f.watcher.present, f.watcher.watcher != nil)
 	}
 }
 
@@ -143,12 +138,7 @@ func TestWatchFolderRecreatePending(t *testing.T) {
 	}
 	f.setActive()
 	f.watcher.ObserveActive(nil)
-	select {
-	case <-f.watcher.retryCh:
-		f.watcher.retryWaiting()
-	default:
-		t.Fatal("no retry for pending deletion")
-	}
+	f.retry()
 	if f.svc.tunnelStore.Exists("lab") {
 		t.Fatal("a change that predates the app deletion resurrected the deleted tunnel without any later file event")
 	}
@@ -175,13 +165,7 @@ func TestWatchFolderDisconnectBeforeActiveReply(t *testing.T) {
 	f.mu.Unlock()
 	f.write("lab.conf", watchConf("9.9.9.9"))
 	f.flush()
-	select {
-	case <-f.watcher.retryCh:
-		f.watcher.retryWaiting()
-		f.watcher.publish(nil)
-	default:
-		t.Fatal("lost disconnect while the helper reply was in flight")
-	}
+	f.retry()
 	if f.dns("lab") != "9.9.9.9" || len(f.watcher.Status().Files) != 0 {
 		t.Fatal("deferred edit was not applied")
 	}
@@ -237,12 +221,7 @@ func TestWatchFolderRetriesOnlyNewlyIdleProfiles(t *testing.T) {
 	f.flush()
 	f.setActive("b")
 	f.watcher.ObserveActive([]string{"b"})
-	select {
-	case <-f.watcher.retryCh:
-		f.watcher.retryWaiting()
-	default:
-		t.Fatal("missed transition to idle")
-	}
+	f.retry()
 	if f.dns("a") != "9.9.9.9" || f.dns("b") != "2.2.2.2" {
 		t.Fatal("incorrect profile update")
 	}

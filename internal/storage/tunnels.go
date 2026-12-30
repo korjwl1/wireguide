@@ -342,7 +342,7 @@ func (s *TunnelStore) importContent(name, content string, meta *TunnelMeta) (*co
 	if err := ValidateTunnelName(name); err != nil {
 		return nil, err
 	}
-	cfg, err := ParseValidConfig(content)
+	cfg, err := config.ParseValid(content)
 	if err != nil {
 		return nil, err
 	}
@@ -369,20 +369,6 @@ func (s *TunnelStore) importContent(name, content string, meta *TunnelMeta) (*co
 			_ = s.root.Remove(name + ".meta.json")
 			return nil, fmt.Errorf("recording tunnel metadata: %w", err)
 		}
-	}
-	return cfg, nil
-}
-
-// ParseValidConfig parses content and applies the validation every save
-// path requires.
-func ParseValidConfig(content string) (*config.WireGuardConfig, error) {
-	cfg, err := config.Parse(content)
-	if err != nil {
-		return nil, err
-	}
-	result := config.Validate(cfg)
-	if !result.IsValid() {
-		return nil, fmt.Errorf("validation failed: %s", strings.Join(result.ErrorMessages(), "; "))
 	}
 	return cfg, nil
 }

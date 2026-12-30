@@ -79,17 +79,9 @@ func (s *TunnelService) UpdateSettings(p SettingsPatch) error {
 		normalized := kind.String()
 		p.TunnelBackend = &normalized
 	}
-	if p.WatchFolder != nil {
-		folder := *p.WatchFolder
-		if folder != "" {
-			folder = filepath.Clean(folder)
-		}
-		tunnelsDir := ""
-		if s.tunnelStore != nil {
-			tunnelsDir = s.tunnelStore.Dir()
-		}
-		folder, err := validateWatchFolder(folder, tunnelsDir)
-		if err != nil {
+	if p.WatchFolder != nil && *p.WatchFolder != "" {
+		folder := filepath.Clean(*p.WatchFolder)
+		if err := validateWatchFolder(folder, s.tunnelStore.Dir()); err != nil {
 			return err
 		}
 		p.WatchFolder = &folder

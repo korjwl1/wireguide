@@ -32,7 +32,7 @@ func (s *TunnelService) ImportZip(path string) ([]ZipImportResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxZipDataSize {
+	if !importableMode(info.Mode(), func() bool { return isCloudFile(f) }) || info.Size() > maxZipDataSize {
 		return nil, fmt.Errorf("zip must be a regular file of at most %d bytes", maxZipDataSize)
 	}
 	r, err := zip.NewReader(f, info.Size())

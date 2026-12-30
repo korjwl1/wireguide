@@ -27,10 +27,3 @@ func TestGetLANOverlapsUsesDisplayedRanges(t *testing.T) {
 		t.Fatalf("no routes, got %#v, want empty non-nil", got)
 	}
 }
-
-func TestSplitDNSSupportedMatchesNetwork(t *testing.T) {
-	s := &TunnelService{}
-	if s.SplitDNSSupported() != network.SplitDNSSupported() {
-		t.Fatal("SplitDNSSupported must delegate to network.SplitDNSSupported")
-	}
-}

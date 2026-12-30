@@ -25,7 +25,8 @@ func (p PingResponse) GUIKnown() bool { return MinorOf(p.Version) >= 2 }
 // ConnectRequest is the parameter for Tunnel.Connect.
 type ConnectRequest struct {
 	Config *domain.WireGuardConfig `json:"config"`
-	// CheckStored rejects a stale saved profile after waiting for another edit.
+	// CheckStored makes the helper reject Config if it no longer matches the
+	// saved profile.
 	CheckStored bool `json:"check_stored,omitempty"`
 }
 
@@ -109,13 +110,15 @@ type DeleteRequest struct {
 	Disconnect bool   `json:"disconnect,omitempty"`
 }
 
-// ActiveTunnelsRequest is optional. When AwaitIdle is in use, repeat the
-// next status even if a short connection ends between two broadcasts.
+// ActiveTunnelsRequest is optional. If the tunnel named in AwaitIdle is in
+// use, the helper sends the next status even if unchanged, so a connection
+// that ends between two broadcasts is still noticed.
 type ActiveTunnelsRequest struct {
 	AwaitIdle string `json:"await_idle,omitempty"`
 }
 
-// ActiveTunnelsResponse lists live transitions and retained connection intent.
+// ActiveTunnelsResponse lists connected or connecting tunnels (Names) and
+// tunnels the helper keeps up or will reconnect or restore (WantedTunnels).
 type ActiveTunnelsResponse struct {
 	Names         []string `json:"names"`
 	WantedTunnels []string `json:"wanted_tunnels,omitempty"`

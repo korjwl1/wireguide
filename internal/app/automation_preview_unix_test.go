@@ -5,8 +5,6 @@ package app
 import (
 	"encoding/json"
 	"net"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/korjwl1/wireguide/internal/config"
@@ -16,35 +14,16 @@ import (
 )
 
 func TestAutomationPreviewSharesOnlyOneRequestLocalNetworkSnapshot(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "wgp-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	addr := filepath.Join(dir, "s")
-	l, err := ipc.Listen(addr, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := ipc.NewServer(l)
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) {
-		return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil
+	client := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodAutomationPreview, func(json.RawMessage) (interface{}, error) {
+			return ipc.AutomationPreviewResponse{Tunnels: []ipc.AutomationTunnelDecision{
+				{Name: "off", Decision: "connect"},
+				{Name: "a", Decision: "connect"},
+				{Name: "b", Decision: "connect"},
+				{Name: "active", Decision: "connect", Active: true},
+			}}, nil
+		})
 	})
-	server.Handle(ipc.MethodAutomationPreview, func(json.RawMessage) (interface{}, error) {
-		return ipc.AutomationPreviewResponse{Tunnels: []ipc.AutomationTunnelDecision{
-			{Name: "off", Decision: "connect"},
-			{Name: "a", Decision: "connect"},
-			{Name: "b", Decision: "connect"},
-			{Name: "active", Decision: "connect", Active: true},
-		}}, nil
-	})
-	go server.Serve()
-	t.Cleanup(func() { server.Shutdown() })
-	client, err := ipc.NewClient(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close() })
 	store := storage.NewTunnelStore(t.TempDir())
 	for _, name := range []string{"a", "b", "off", "active"} {
 		cfg := &config.WireGuardConfig{Name: name}

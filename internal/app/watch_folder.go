@@ -1,11 +1,8 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -13,19 +10,11 @@ import (
 	"reflect"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/korjwl1/wireguide/internal/ipc"
+	"github.com/korjwl1/wireguide/internal/config"
 	"github.com/korjwl1/wireguide/internal/storage"
-)
-
-// Watch-folder bounds: configs are tiny, and a folder with thousands of
-// entries is a wrong choice of folder rather than a tunnel collection.
-const (
-	maxWatchFolderFiles = 256
-	maxWatchFileSize    = 1 << 20
 )
 
 // watchQuietPeriod is how long a file must see no further events before it
@@ -71,7 +60,7 @@ type WatchFolderStatus struct {
 // watchQuietPeriod. The platform part is the small folderEvents interface;
 // debounce, rescans and import decisions are shared. Parse and Validate
 // still reject a file caught half-written. There is no periodic poll. A
-// full rescan runs when the watcher starts, when the setting changes,
+// full rescan runs when the watcher starts, when the folder setting changes,
 // on system wake, on a network change, and after a watcher error or lost
 // events.
 //
@@ -84,10 +73,11 @@ type WatchFolderStatus struct {
 // the parent folder and waits for the folder to reappear, without retrying
 // on a timer. If the parent is gone too, the next rescan trigger re-arms it.
 type FolderWatcher struct {
-	service *TunnelService
-	state   *storage.WatchFolderState
-	quiet   time.Duration
-	after   func(time.Duration, func()) func() bool
+	store    *storage.TunnelStore
+	profiles profileEditor
+	state    *storage.WatchFolderState
+	quiet    time.Duration
+	after    func(time.Duration, func()) func() bool
 	// newEvents opens the OS event source (newFolderEvents).
 	newEvents func(path string, contents bool) (folderEvents, error)
 
@@ -103,7 +93,6 @@ type FolderWatcher struct {
 	done      <-chan struct{}
 	folder    string
 	watcher   folderEvents
-	watching  string // folder, its parent while the folder is missing, or ""
 	folderErr string
 	present   bool // folder validated and listed by the last reload
 	timers    map[string]*watchTimer
@@ -114,14 +103,20 @@ type FolderWatcher struct {
 	issues    map[string]WatchFileStatus
 	observed  map[string]string // last valid version seen, including deferred changes
 	errorRun  int               // consecutive watcher errors without a good event
+}
 
-	onSettled func(name string) // test hook: runs after a file was handled
+// profileEditor is what the watcher needs from the helper to change a tunnel
+// it manages: only the helper knows whether that tunnel is in use.
+type profileEditor interface {
+	inUse(name string) (bool, error)
+	commitEdit(cfg *config.WireGuardConfig, file, sum string) error
 }
 
 // NewFolderWatcher creates a watcher that imports through service.
 func NewFolderWatcher(service *TunnelService, state *storage.WatchFolderState) *FolderWatcher {
 	return &FolderWatcher{
-		service:   service,
+		store:     service.tunnelStore,
+		profiles:  service,
 		state:     state,
 		quiet:     watchQuietPeriod,
 		after:     func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
@@ -177,15 +172,24 @@ func (w *FolderWatcher) ObserveActive(active []string) {
 	}
 }
 
-// Run watches the folder that folder returns until done is closed. folder is
-// read again on every rescan. onChange runs when the status changes.
-func (w *FolderWatcher) Run(folder func() string, onChange func(WatchFolderStatus), done <-chan struct{}) {
+// Run watches the folder that setting returns until done is closed. setting is
+// read again on every rescan; while it cannot be read, the current folder
+// stays watched. onChange runs when the status changes.
+func (w *FolderWatcher) Run(setting func() (string, error), onChange func(WatchFolderStatus), done <-chan struct{}) {
 	w.done = done
 	defer func() {
 		w.disarm()
 		w.stopTimers()
 	}()
-	w.reload(folder())
+	rescan := func() {
+		folder, err := setting()
+		if err != nil {
+			slog.Warn("watch folder: cannot read the setting", "error", err)
+			folder = w.folder
+		}
+		w.reload(folder)
+	}
+	rescan()
 	w.publish(onChange)
 	for {
 		var events <-chan watchEvent
@@ -197,7 +201,7 @@ func (w *FolderWatcher) Run(folder func() string, onChange func(WatchFolderStatu
 		case <-done:
 			return
 		case <-w.rescanCh:
-			w.reload(folder())
+			rescan()
 		case <-w.retryCh:
 			w.retryWaiting()
 		case ev, ok := <-events:
@@ -259,7 +263,7 @@ func (w *FolderWatcher) reload(folder string) {
 	// Settings normally hold a validated folder; re-check because
 	// config.json can be edited by hand, and importing from the tunnel
 	// folder itself would duplicate every tunnel.
-	if _, err := validateWatchFolder(folder, w.service.tunnelStore.Dir()); err != nil {
+	if err := validateWatchFolder(folder, w.store.Dir()); err != nil {
 		w.folderErr = err.Error()
 		if errors.Is(err, fs.ErrNotExist) {
 			// Removed or unmounted: wait for it to reappear in its parent.
@@ -273,7 +277,7 @@ func (w *FolderWatcher) reload(folder string) {
 	if err := w.arm(folder, true); err != nil {
 		w.folderErr = fmt.Sprintf("cannot watch the folder for changes: %v", err)
 	}
-	w.rescanFiles()
+	w.refreshFiles("")
 }
 
 // arm watches path: the folder's entries when contents is set, otherwise
@@ -283,7 +287,7 @@ func (w *FolderWatcher) arm(path string, contents bool) error {
 	if err != nil {
 		return err
 	}
-	w.watcher, w.watching = watcher, path
+	w.watcher = watcher
 	return nil
 }
 
@@ -291,17 +295,13 @@ func (w *FolderWatcher) disarm() {
 	if w.watcher != nil {
 		w.watcher.Close()
 	}
-	w.watcher, w.watching = nil, ""
+	w.watcher = nil
 }
 
-// rescanFiles schedules every candidate file and forgets files that are gone.
-func (w *FolderWatcher) rescanFiles() {
-	w.refreshFiles("")
-}
-
-// At the file limit, an event can change which names are admitted. Only
-// reset quiet periods for affected files. An excluded file receiving a
-// steady stream of writes must not delay every other file indefinitely.
+// refreshFiles lists the folder, forgets files that are gone and schedules
+// the listed ones. With changedName set it schedules only the files that
+// change affects, so a steady stream of writes to one file cannot postpone
+// the others indefinitely.
 func (w *FolderWatcher) refreshFiles(changedName string) {
 	names, err := listWatchFolder(w.folder)
 	complete := err == nil
@@ -388,8 +388,12 @@ func (w *FolderWatcher) handleEvent(ev watchEvent) {
 		return
 	}
 	if !w.files[name] {
+		// FSEvents flags both ends of a rename the same way, so a file moved
+		// into the folder also arrives as a removal. Only the disk can tell.
 		if ev.Kind == watchRemoved {
-			return
+			if _, err := os.Lstat(path); err != nil {
+				return
+			}
 		}
 		w.files[name] = true
 	}
@@ -401,15 +405,6 @@ func (w *FolderWatcher) handleEvent(ev watchEvent) {
 			w.scheduleFile(other)
 		}
 	}
-}
-
-func numberedSibling(name, original string) bool {
-	base := strings.TrimSuffix(original, filepath.Ext(original))
-	if !strings.HasPrefix(name, base+" ") {
-		return false
-	}
-	match := numberedCopyPattern.FindStringSubmatch(strings.TrimSuffix(name, filepath.Ext(name)))
-	return match != nil && match[1] == base
 }
 
 // An expired callback can already be queued when Stop runs. Pointer identity
@@ -463,9 +458,6 @@ func (w *FolderWatcher) settle(item *watchTimer) {
 	if w.present {
 		w.applyName(item.name, item.batch)
 	}
-	if w.onSettled != nil {
-		w.onSettled(item.name)
-	}
 }
 
 func (w *FolderWatcher) retryWaiting() {
@@ -490,194 +482,6 @@ func (w *FolderWatcher) stopped() bool {
 		return true
 	default:
 		return false
-	}
-}
-
-func (w *FolderWatcher) applyName(name string, batch *watchScan) {
-	if w.stopped() {
-		return
-	}
-	path := filepath.Join(w.folder, name)
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		if _, rootErr := os.Stat(w.folder); errors.Is(rootErr, fs.ErrNotExist) {
-			w.reload(w.folder)
-			return
-		}
-		// Deleting a file keeps its tunnel. Forget the import so the same
-		// file added again is imported again.
-		delete(w.files, name)
-		delete(w.issues, name)
-		if observed := w.observedState(); observed[path] != "" && !w.evicted(name) {
-			delete(observed, path)
-			w.saveObserved()
-		}
-		return
-	}
-	issue, sum := w.applyFile(path, batch)
-	issue.File = name
-	switch issue.State {
-	case watchStateApplied:
-		delete(w.issues, name)
-	case watchStateRetry:
-		w.scheduleFile(name)
-	default:
-		if prev, ok := w.issues[name]; !ok || prev != issue {
-			slog.Warn("watch folder: file not applied", "file", name, "state", issue.State, "tunnel", issue.Tunnel, "error", issue.Error)
-		}
-		w.issues[name] = issue
-	}
-	if observed := w.observedState(); sum != "" && observed[path] != sum {
-		observed[path] = sum
-		w.saveObserved()
-	}
-}
-
-// evicted reports whether iCloud Drive replaced name with a placeholder
-// (".name.icloud") to free space. The file still exists for the user, so
-// what was imported from it is remembered.
-func (w *FolderWatcher) evicted(name string) bool {
-	_, err := os.Lstat(filepath.Join(w.folder, "."+name+".icloud"))
-	return err == nil
-}
-
-// applyFile imports, updates or adopts the tunnel for one settled file. It
-// returns the last valid version observed for this path. The sidecar
-// separately records the version actually applied to a managed tunnel.
-func (w *FolderWatcher) applyFile(path string, batch *watchScan) (WatchFileStatus, string) {
-	ext := filepath.Ext(path)
-	base := strings.TrimSuffix(filepath.Base(path), ext)
-	if isSyncConflictCopy(base, func(original string) bool {
-		_, err := os.Lstat(filepath.Join(w.folder, original+ext))
-		return err == nil
-	}) {
-		return WatchFileStatus{State: WatchStateConflict}, ""
-	}
-	data, err := readWatchFile(path)
-	if err != nil {
-		return WatchFileStatus{State: WatchStateReadError, Error: err.Error()}, ""
-	}
-	// A read on remote storage can finish after the GUI has shut down.
-	if w.stopped() {
-		return WatchFileStatus{State: watchStateApplied}, ""
-	}
-	digest := sha256.Sum256(data)
-	sum := hex.EncodeToString(digest[:])
-	content := string(data)
-	store := w.service.tunnelStore
-
-	if batch.owners == nil {
-		batch.owners, err = store.WatchedTunnels()
-		if err != nil {
-			return WatchFileStatus{State: WatchStateReadError, Error: err.Error()}, ""
-		}
-	}
-	owners := batch.owners
-	if owner, ok := owners[path]; ok {
-		if owner.SHA256 == sum {
-			return WatchFileStatus{State: watchStateApplied}, sum
-		}
-		cfg, err := storage.ParseValidConfig(content)
-		if err != nil {
-			return WatchFileStatus{State: WatchStateInvalid, Tunnel: owner.Name, Error: err.Error()}, ""
-		}
-		// Register before querying. If a disconnect arrives while the
-		// reply is in flight, the coalesced retry runs after publication.
-		w.statusMu.Lock()
-		if !slices.Contains(w.waiting, owner.Name) {
-			w.waiting = append(w.waiting, owner.Name)
-		}
-		w.statusMu.Unlock()
-		var active ipc.ActiveTunnelsResponse
-		req := ipc.ActiveTunnelsRequest{AwaitIdle: owner.Name}
-		err = w.service.call(ipc.MethodActiveTunnels, req, &active)
-		if err != nil || active.InUse(owner.Name) {
-			issue := WatchFileStatus{State: WatchStatePending, Tunnel: owner.Name}
-			if err != nil {
-				issue.Error = err.Error()
-			}
-			// A subsequent deletion must also suppress this deferred
-			// version, even after an app restart.
-			return issue, sum
-		}
-		if w.stopped() {
-			return WatchFileStatus{State: watchStateApplied}, ""
-		}
-		cfg.Name = owner.Name
-		if err := w.service.commitEdit(cfg, path, sum); err != nil {
-			switch {
-			case errors.Is(err, errProfileInUse):
-				return WatchFileStatus{State: WatchStatePending, Tunnel: owner.Name}, sum
-			case errors.Is(err, storage.ErrNotWatched), errors.Is(err, storage.ErrEditChanged):
-				return WatchFileStatus{State: watchStateRetry}, sum
-			default:
-				return WatchFileStatus{State: WatchStateReadError, Tunnel: owner.Name, Error: err.Error()}, sum
-			}
-		}
-		slog.Info("watch folder: updated tunnel", "tunnel", owner.Name, "file", filepath.Base(path))
-		return WatchFileStatus{State: watchStateApplied}, sum
-	}
-
-	if w.observedState()[path] == sum {
-		return WatchFileStatus{State: WatchStateRemoved}, sum
-	}
-	if _, err := storage.ParseValidConfig(content); err != nil {
-		return WatchFileStatus{State: WatchStateInvalid, Error: err.Error()}, ""
-	}
-	name := storage.SanitizeTunnelName(base)
-	existing, err := w.existingTunnel(name)
-	if err != nil {
-		return WatchFileStatus{State: WatchStateReadError, Error: err.Error()}, ""
-	}
-	if existing != "" {
-		// Never overwrite a tunnel the folder does not manage: take it
-		// over only when it already holds the same config.
-		err := store.AdoptWatched(existing, content, path, sum, w.folder)
-		if errors.Is(err, storage.ErrNameInUse) {
-			return WatchFileStatus{State: WatchStateNameInUse, Tunnel: existing}, ""
-		}
-		if err != nil {
-			return WatchFileStatus{State: WatchStateReadError, Tunnel: existing, Error: err.Error()}, ""
-		}
-		slog.Info("watch folder: tunnel with identical config is now managed by the folder", "tunnel", existing, "file", filepath.Base(path))
-		return WatchFileStatus{State: watchStateApplied}, sum
-	}
-	if _, err := store.ImportWatched(name, content, path, sum); err != nil {
-		return WatchFileStatus{State: WatchStateReadError, Tunnel: name, Error: err.Error()}, ""
-	}
-	slog.Info("watch folder: imported tunnel", "tunnel", name, "file", filepath.Base(path))
-	return WatchFileStatus{State: watchStateApplied}, sum
-}
-
-// existingTunnel returns the stored tunnel whose name equals name ignoring
-// case (one file on APFS and NTFS), or "".
-func (w *FolderWatcher) existingTunnel(name string) (string, error) {
-	names, err := w.service.tunnelStore.List()
-	if err != nil {
-		return "", err
-	}
-	for _, existing := range names {
-		if strings.EqualFold(existing, name) {
-			return existing, nil
-		}
-	}
-	return "", nil
-}
-
-func (w *FolderWatcher) observedState() map[string]string {
-	if w.observed == nil {
-		observed, err := w.state.Load()
-		if err != nil {
-			slog.Warn("watch folder: cannot read state", "error", err)
-			observed = map[string]string{}
-		}
-		w.observed = observed
-	}
-	return w.observed
-}
-
-func (w *FolderWatcher) saveObserved() {
-	if err := w.state.Save(w.observed); err != nil {
-		slog.Warn("watch folder: cannot save state", "error", err)
 	}
 }
 
@@ -725,90 +529,6 @@ type watchEvent struct {
 
 // errWatchOverflow reports lost or coalesced events: the watcher rescans.
 var errWatchOverflow = errors.New("watch folder: events were lost")
-
-var errTooManyWatchFiles = fmt.Errorf("watch folder has more than %d .conf files; only the first %d are imported", maxWatchFolderFiles, maxWatchFolderFiles)
-
-// isWatchCandidate filters names: ".conf" in any case, not hidden. iCloud's
-// placeholders for files not downloaded yet (".name.conf.icloud") are hidden
-// and do not end in ".conf"; the real file produces its own event.
-func isWatchCandidate(name string) bool {
-	return !strings.HasPrefix(name, ".") && strings.EqualFold(filepath.Ext(name), ".conf")
-}
-
-// listWatchFolder returns the candidate regular files, sorted. Symlinks are
-// skipped so the folder cannot point the import at files elsewhere.
-func listWatchFolder(folder string) ([]string, error) {
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, entry := range entries {
-		if !isWatchCandidate(entry.Name()) || !entry.Type().IsRegular() {
-			continue
-		}
-		if len(out) == maxWatchFolderFiles {
-			return out, errTooManyWatchFiles
-		}
-		out = append(out, entry.Name())
-	}
-	return out, nil
-}
-
-// readWatchFile reads a bounded regular file, like the manual file import.
-// Lstat first: a symlink is not followed.
-func readWatchFile(path string) ([]byte, error) {
-	if info, err := os.Lstat(path); err != nil {
-		return nil, err
-	} else if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("config must be a regular file")
-	}
-	f, err := openImportFile(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxWatchFileSize {
-		return nil, fmt.Errorf("config must be a regular file of at most %d bytes", maxWatchFileSize)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxWatchFileSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxWatchFileSize {
-		return nil, fmt.Errorf("config exceeds %d bytes", maxWatchFileSize)
-	}
-	return data, nil
-}
-
-// validateWatchFolder checks a folder chosen in Settings. "" disables
-// watching. A missing folder returns an error matching fs.ErrNotExist.
-func validateWatchFolder(folder, tunnelsDir string) (string, error) {
-	if folder == "" {
-		return "", nil
-	}
-	if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
-		return "", fmt.Errorf("watch folder must be a clean absolute path")
-	}
-	info, err := os.Stat(folder)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("watch folder %q is not a folder", folder)
-	}
-	if tunnelsDir != "" {
-		rel, err := filepath.Rel(filepath.Clean(tunnelsDir), folder)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return "", fmt.Errorf("the app's own tunnel folder cannot be the watch folder")
-		}
-	}
-	return folder, nil
-}
 
 // SetFolderWatcher wires the GUI's watcher so the Settings view can read its
 // status and setting changes can trigger a rescan. Called once from gui.Run.
