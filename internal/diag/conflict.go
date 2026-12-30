@@ -144,6 +144,9 @@ type ExistingInterface struct {
 }
 
 func scanWireGuardInterfaces() ([]ExistingInterface, error) {
+	if runtime.GOOS == "windows" {
+		return scanTunnelAdapters()
+	}
 	var result []ExistingInterface
 
 	ifaces, err := net.Interfaces()
@@ -291,15 +294,8 @@ func socketExists(path string) bool {
 }
 
 func processExists(name string) bool {
-	switch runtime.GOOS {
-	case "darwin", "linux":
-		out, _ := runConflictCmd("pgrep", "-x", name)
-		return len(strings.TrimSpace(string(out))) > 0
-	case "windows":
-		out, _ := runConflictCmd("tasklist", "/FI", "IMAGENAME eq "+name+".exe")
-		return strings.Contains(string(out), name)
-	}
-	return false
+	out, _ := runConflictCmd("pgrep", "-x", name)
+	return len(strings.TrimSpace(string(out))) > 0
 }
 
 func processOwnsInterface(ifaceName, processName string) bool {
@@ -319,9 +315,7 @@ func getInterfaceRoutes(ifaceName string) []string {
 	case "linux":
 		return getRoutesLinux(ifaceName)
 	default:
-		// TODO: Implement Windows route enumeration via `route print` or
-		// netsh to detect conflicts on Windows interfaces.
-		return nil
+		return nil // Windows uses scanTunnelAdapters
 	}
 }
 
