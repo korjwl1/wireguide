@@ -2,6 +2,7 @@ package network
 
 import (
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 
@@ -57,6 +58,17 @@ func (m *WindowsManager) SwitchEndpoint(c EndpointChange, apply func() error) er
 	}
 	ops := endpointRoutes{
 		owned: m.bypassEndpoints, key: netip.Addr.String,
+		// A failed save costs a leftover route after a crash at worst, so it
+		// does not stop the endpoint change.
+		save: func(owned []string) error {
+			if c.Checkpoint == nil {
+				return nil
+			}
+			if err := c.Checkpoint(m.bypassRecords(owned)); err != nil {
+				slog.Warn("DDNS: endpoint routes not saved for crash recovery", "error", err)
+			}
+			return nil
+		},
 		add: func(netip.Addr) error { return AddIpForwardRoute(key.ifaceLuid, index, key.dest, key.prefixLen, gw, 1) },
 		verify: func(netip.Addr) error {
 			if len(VerifyIpForwardRoutes([]routeKey{key})) > 0 {

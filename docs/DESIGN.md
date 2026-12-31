@@ -1002,7 +1002,7 @@ On helper start, `RecoverFromCrash`:
 
 1. Resolves Linux kernel-link intents (`kernel-link-intents/`), deleting only links that are still provably ours
 2. Sweeps stale split-DNS resolver keys, whether or not a journal exists
-3. For each journal, with a fresh platform manager: removes split DNS, restores routing state (table/fwmark) and endpoint routes, restores DNS from the pre-modification snapshot (falling back to a DHCP reset only for global-DNS tunnels), removes stale routes and the stale UAPI socket
+3. For each journal, with a fresh platform manager: removes split DNS, restores routing state (table/fwmark) and endpoint routes, restores DNS from the pre-modification snapshot (falling back to a DHCP reset only for global-DNS tunnels), removes stale routes and the stale UAPI socket. The endpoint routes are the throw routes on Linux and the bypass host routes on Windows, where each entry holds the endpoint, the adapter LUID and the gateway that `DeleteIpForwardEntry2` needs
 4. Cleans firewall rules through the helper's own firewall instance
 5. Clears only the journals whose recovery fully succeeded; failed ones stay for the next start
 
@@ -1018,6 +1018,12 @@ All background goroutines wrapped in `goSafe()` (`internal/helper/background.go`
 | macOS zip (bundle in a user-writable folder) | Download → verify → extract with `ditto` next to the running bundle → check bundle id / version / `codesign --verify` → rename-swap (rollback on failure) → relaunch |
 | Windows NSIS install (`uninstall.exe` beside `wireguide.exe`) | Download → verify → run the installer elevated and silent (`/S /D=<install dir>`) via a hidden PowerShell waiter that relaunches the app non-elevated |
 | Linux `.deb`/`.rpm` (package manager owns the files), portable / dev binaries, translocated or read-only bundles | Opens GitHub Releases page in browser |
+
+The Windows installer and uninstaller first run `wireguide ctl stop` when
+WireGuide is running, so the app disconnects its tunnels and removes their
+routes itself. `taskkill /F` follows for whatever is still running, because
+Windows locks the image of a running exe. A helper that is only killed leaves
+its bypass route behind until the next helper start runs crash recovery.
 
 Direct-download updates go through `update.Apply`: the release is re-fetched in
 the backend (the frontend only supplies the version the user approved), the
