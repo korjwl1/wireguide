@@ -343,7 +343,7 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	// LaunchDaemon plist passed in (`--uid=501` typically). Helper
 	// runs as root, so os.UserHomeDir() returns /var/root — useless.
 	// Each platform derives the profile directory of the invoking user.
-	if appSupport, err := deriveUserAppSupport(ownerUID); err == nil && appSupport != "" {
+	if appSupport, err := deriveUserAppSupport(ownerUID, ownerSID); err == nil && appSupport != "" {
 		h.userAppSupport = appSupport
 		h.userFileUID = &ownerUID
 		h.userFileSID = ownerSID

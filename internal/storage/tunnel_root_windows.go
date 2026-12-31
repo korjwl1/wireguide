@@ -45,9 +45,30 @@ func verifyProfileHandle(f *os.File, uid int, sid string) error {
 	if err != nil {
 		return err
 	}
-	if owner == nil || !windows.EqualSid(owner, expected) {
+	var self *windows.SID
+	if user, err := windows.GetCurrentProcessToken().GetTokenUser(); err == nil {
+		self = user.User.Sid
+	}
+	if !profileOwnerAllowed(owner, expected, self) {
 		return fmt.Errorf("profile belongs to another Windows user")
 	}
 	return nil
+}
+
+// profileOwnerAllowed accepts the session user as owner. Windows makes the
+// Administrators group the owner of what an elevated process creates (UAC
+// off, or "Run as administrator"), so that group is accepted too, but only
+// when this process runs as the session user: then the user is an
+// administrator and no one with fewer rights can have created the file. A
+// helper started with another account's password (self differs) serves a
+// standard user, whose files are never owned by the group.
+func profileOwnerAllowed(owner, expected, self *windows.SID) bool {
+	if owner == nil || expected == nil {
+		return false
+	}
+	if windows.EqualSid(owner, expected) {
+		return true
+	}
+	return self != nil && windows.EqualSid(self, expected) && owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)
 }
 func openProfileRead(root *os.Root, name string) (*os.File, error) { return root.Open(name) }

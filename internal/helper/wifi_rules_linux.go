@@ -15,7 +15,7 @@ import (
 // The helper runs as root via pkexec, so we look up the invoking
 // user's home by their uid rather than os.UserHomeDir() (which would
 // give /root or similar).
-func deriveUserAppSupport(uid int) (string, error) {
+func deriveUserAppSupport(uid int, _ string) (string, error) {
 	if uid < 0 {
 		return "", fmt.Errorf("invalid uid %d", uid)
 	}

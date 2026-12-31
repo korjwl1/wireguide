@@ -23,6 +23,7 @@ All notable changes to WireGuide will be documented in this file.
 - **Windows route conflicts (#6)** - warn before connecting when another VPN adapter already routes the same networks, as on macOS and Linux.
 - **Import names (#107)** - a file whose name differs from an existing tunnel only in case gets a number instead of an error, and names inside a ZIP are cleaned up like those of single files.
 - **Cloud files on Windows (#60)** - import `.conf`, zip and QR files that OneDrive and other sync clients keep as cloud files.
+- **Profiles on Windows (#110)** - Wi-Fi rules, restoring tunnels and per-tunnel ping checks now also work in two cases where the helper could not read the profiles: when the profile folder was created by an elevated WireGuide (UAC turned off, or "Run as administrator"), and when a standard user approves the helper with another account's administrator password.
 
 ## [0.7.1] - 2026-12-12
 

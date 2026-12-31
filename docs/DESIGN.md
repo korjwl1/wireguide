@@ -815,6 +815,17 @@ pipe ACL and, for mid-session recovery, `--restore-desired`. Neither
 platform has a socket-activated service: the GUI starts the helper, which
 exits after its idle grace period.
 
+On Windows the helper reads the user's profiles and settings from
+`%APPDATA%\wireguide`. When the user approves the UAC prompt as themselves,
+the helper runs under the same account and uses its own `APPDATA`. A standard
+user enters another account's administrator password instead; the helper then
+runs as that administrator, so it takes the folder from the profile Windows
+recorded for the owner SID (`ProfileList` in `HKLM`). Every folder and file
+it reads must be owned by the owner SID. The Administrators group is accepted
+as owner only when the helper runs as the owner itself, because Windows gives
+that group the files an elevated process creates (UAC off, or "Run as
+administrator").
+
 ### GUI Helper Health Monitor
 
 `startHelperHealthMonitor` runs every 5 s:
