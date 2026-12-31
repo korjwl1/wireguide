@@ -4,6 +4,8 @@ All notable changes to WireGuide will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
 ### Added
 - **Watch folder (#60)** - import and update profiles from a sync folder. Updates wait for disconnect, including pending reconnects. After you delete a tunnel, its file is imported again only once it changes.
 - **Refresh peer addresses (DDNS) (#78)** - turn it on in the tunnel details to follow a peer hostname's IP without reconnecting the tunnel or editing the saved profile. If the peer and DNS are lost together, the tunnel reconnects to look the address up again, except while the kill switch or DNS protection is on.
@@ -24,6 +26,19 @@ All notable changes to WireGuide will be documented in this file.
 - **Import names (#107)** - a file whose name differs from an existing tunnel only in case gets a number instead of an error, and names inside a ZIP are cleaned up like those of single files.
 - **Cloud files on Windows (#60)** - import `.conf`, zip and QR files that OneDrive and other sync clients keep as cloud files.
 - **Profiles on Windows (#110)** - Wi-Fi rules, restoring tunnels and per-tunnel ping checks now also work in two cases where the helper could not read the profiles: when the profile folder was created by an elevated WireGuide (UAC turned off, or "Run as administrator"), and when a standard user approves the helper with another account's administrator password.
+- **VPN server route on Windows (#111)** - upgrading or uninstalling while a full tunnel is connected no longer leaves the route to the VPN server in the routing table. The installer now asks WireGuide to quit before it replaces the files, and a helper that was killed has its route removed at the next start.
+
+### Verification
+- CI on Windows, macOS and Linux amd64/arm64 for every merged change and for the release commit.
+- Linux VM (Ubuntu 24.04 arm64), userspace and kernel engines: DDNS recovery with the server moved, with the kill switch and DNS protection on, and while idle; the network-namespace DDNS tests and the nftables tests.
+- Windows VM (Windows 11 26200 ARM64, UAC on, real WireGuard peer): split and full tunnels with traffic, routes compared with 0.7.1, saving an edit, kill switch, route conflict warning, handshake recovery, both #110 setups, and upgrading 0.7.1 to 0.8.0 with the installer while a full tunnel was connected.
+- macOS VM, on the build before the last cleanup commits: address change with the kill switch and DNS protection on, pinned route, server and DNS lost and recovered, router change, watch folder, upgrade from 0.7.1.
+- Not tested: the Windows amd64 build at runtime (CI unit tests only), DDNS and the watch folder on Windows, the in-app update on Windows, Wi-Fi name automation, real sleep and wake, iCloud Drive and OneDrive, and throughput for #83.
+
+### Upgrade notes
+- The helper is replaced together with the app. macOS may ask for administrator authorization once. If WireGuide says the helper is too old, quit WireGuide and open it again.
+- On Windows, a tunnel that is connected when the installer runs is disconnected. Connect it again after the upgrade.
+- macOS applications remain ad-hoc signed. Windows Authenticode signing depends on SignPath availability. Every release publishes SHA256SUMS and an Ed25519 signature for verified in-app updates.
 
 ## [0.7.1] - 2026-12-12
 
