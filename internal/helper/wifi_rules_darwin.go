@@ -14,7 +14,7 @@ import (
 // launch (`--uid` from the LaunchDaemon plist). The helper itself
 // runs as root, so we can't read os.UserHomeDir() — that returns
 // /var/root. Looking the user up by uid recovers their actual home.
-func deriveUserAppSupport(uid int) (string, error) {
+func deriveUserAppSupport(uid int, _ string) (string, error) {
 	if uid < 0 {
 		return "", fmt.Errorf("invalid uid %d", uid)
 	}

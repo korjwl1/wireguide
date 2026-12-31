@@ -34,6 +34,7 @@ type ConnectionStatus struct {
 	Duration          string    `json:"duration,omitempty"`
 	RxBytes           int64     `json:"rx_bytes"`
 	TxBytes           int64     `json:"tx_bytes"`
+	EndpointChangedAt time.Time `json:"-"` // last DDNS endpoint change; restarts the health-check grace
 	LastHandshakeTime time.Time `json:"-"`
 	LastHandshake     string    `json:"last_handshake,omitempty"`
 	Endpoint          string    `json:"endpoint,omitempty"`
@@ -47,6 +48,10 @@ type ConnectionStatus struct {
 	// tunnels. Populated by the multi-tunnel manager so the frontend can show
 	// which tunnels are active.
 	ActiveTunnels []string `json:"active_tunnels,omitempty"`
+
+	// WantedTunnels lists tunnels the helper keeps up or will reconnect or
+	// restore, even while they are down.
+	WantedTunnels []string `json:"wanted_tunnels,omitempty"`
 
 	// Tunnels carries per-tunnel status for multi-tunnel setups. The frontend
 	// uses this to show stats for the selected tunnel rather than the "primary".

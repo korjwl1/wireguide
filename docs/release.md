@@ -28,7 +28,18 @@ limits. Avoid automatic issue-closing keywords in release integration PRs
 when issues are meant to be closed only after the release is published.
 
 After publishing, verify all platform assets, `SHA256SUMS` and
-`SHA256SUMS.sig`, and confirm the Homebrew cask version and archive checksum.
+`SHA256SUMS.sig`. Then update the Homebrew cask by hand; the workflow does not
+touch the tap:
+
+```bash
+tools/update-cask.sh X.Y.Z          # check the release and show the change
+tools/update-cask.sh X.Y.Z --push   # commit and push it to korjwl1/homebrew-tap
+```
+
+The script checks the macOS archive against the signed checksums and changes
+only `version` and `sha256`. Edit everything else in the cask in the tap itself.
+Pre-releases do not go into the cask.
+
 Close related issues only when their implementation and verification support
 resolution; retain reports whose original failure or required hardware is
 still unverified.

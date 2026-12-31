@@ -1,6 +1,11 @@
 package tunnel
 
-import "time"
+import (
+	"net/netip"
+	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
 
 // BackendKind selects the WireGuard implementation that carries tunnel
 // traffic. The userspace backend is wireguard-go with a platform TUN
@@ -45,5 +50,8 @@ type kernelBackend interface {
 	Start() error
 	Close() error
 	Status(tunnelName string, connectedAt time.Time) (*ConnectionStatus, error)
-	CurrentEndpointIPs() ([]string, error)
+	// livePeers returns every peer that has an endpoint.
+	livePeers() (map[wgtypes.Key]livePeer, error)
+	// setPeerEndpoint changes an existing peer's endpoint and nothing else.
+	setPeerEndpoint(wgtypes.Key, netip.AddrPort) error
 }

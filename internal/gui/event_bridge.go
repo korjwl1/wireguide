@@ -35,6 +35,10 @@ type eventBridge struct {
 	// notify posts native notifications for automatic changes. Optional
 	// (nil-safe); wired by gui.Run.
 	notify *notifier
+	// onNetworkChange runs when the helper reports a network change: a new
+	// primary interface (event.network_changed, helpers since protocol 1.9)
+	// or a Wi-Fi SSID change. Optional; wired by gui.Run.
+	onNetworkChange func()
 
 	mu           sync.Mutex
 	subscribedTo *ipc.Client // tracks which client we're currently subscribed on
@@ -154,6 +158,13 @@ func (b *eventBridge) handleEvent(method string, params json.RawMessage, sources
 			slog.Debug("event bridge: unmarshal wifi_ssid failed", "error", err)
 		} else {
 			b.app.Event.Emit("wifi_ssid", payload)
+		}
+		if b.onNetworkChange != nil {
+			b.onNetworkChange()
+		}
+	case ipc.EventNetworkChanged:
+		if b.onNetworkChange != nil {
+			b.onNetworkChange()
 		}
 	case ipc.EventAutomationChanged:
 		b.app.Event.Emit("automation_changed", struct{}{})

@@ -4,6 +4,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // cmdTimeout bounds every external command. Without this, a hung
@@ -38,7 +41,7 @@ type DarwinManager struct {
 	dnsCheckpointSaved   uint64
 
 	// Endpoint bypass route state — tracked for cleanup.
-	bypassEndpoints []string // IPs we added host routes for
+	bypassEndpoints []string
 
 	// Reapply context — stashed during Connect so the route monitor can
 	// re-run bypass/DNS/MTU on network changes without needing a config reference.
@@ -63,10 +66,10 @@ type DarwinManager struct {
 	lastHasV6Default bool
 	// lastUpstreamIface is the physical interface (e.g. en0, en5) cached
 	// before split routes are installed. Used by addBypassForIP to pin
-	// bypass routes with -ifscope, preventing flapping on dual-network setups.
+	// bypass routes with -ifp, preventing flapping on dual-network setups.
 	// Only populated when pinInterface is true.
 	lastUpstreamIface string
-	// pinInterface controls whether bypass routes use -ifscope to pin
+	// pinInterface controls whether bypass routes use -ifp to pin
 	// to the upstream interface. Disabled by default.
 	pinInterface bool
 
@@ -77,7 +80,7 @@ type DarwinManager struct {
 	monitorKey string
 }
 
-// SetPinInterface enables or disables -ifscope bypass route pinning.
+// SetPinInterface enables or disables bypass route pinning.
 func (m *DarwinManager) SetPinInterface(enabled bool) {
 	m.mu.Lock()
 	m.pinInterface = enabled
@@ -170,24 +173,12 @@ func (m *DarwinManager) Cleanup(ifaceName string) error {
 	}
 	// RestoreDNS removes the split-DNS keys first, even when dnsActive is false.
 	dnsErr := m.RestoreDNS(ifaceName)
-	// Defensive: remove any remaining routes via this interface
+	// Wait for any route repair before removing the recorded bypasses.
+	m.routeMu.Lock()
+	defer m.routeMu.Unlock()
 	m.deleteInterfaceRoutes(ifaceName, "inet")
 	m.deleteInterfaceRoutes(ifaceName, "inet6")
-
-	m.mu.Lock()
-	bypass := m.bypassEndpoints
-	m.bypassEndpoints = nil
-	m.mu.Unlock()
-
-	for _, ip := range bypass {
-		family := "-inet"
-		if strings.Contains(ip, ":") {
-			family = "-inet6"
-		}
-		if err := run("route", "-q", "-n", "delete", family, ip); err != nil {
-			slog.Debug("bypass route delete failed (may already be gone)", "ip", ip, "error", err)
-		}
-	}
+	_ = m.removeBypasses(nil)
 	return dnsErr
 }
 
@@ -207,7 +198,34 @@ var run = func(name string, args ...string) error {
 		}
 		return fmt.Errorf("%s %s: %w (%s)", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
+	if name == "route" {
+		if err := routeRejection(string(out)); err != nil {
+			return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+		}
+	}
 	return nil
+}
+
+// errRouteRejected marks a route change that the kernel refused. The error
+// also matches unix.EEXIST or unix.ESRCH when the route already exists or is
+// already gone.
+var errRouteRejected = errors.New("route change rejected")
+
+// routeRejection finds a refused change in the output of route(8), which
+// prints the reason but still exits 0.
+func routeRejection(out string) error {
+	_, reason, rejected := strings.Cut(out, "writing to routing socket: ")
+	if !rejected {
+		return nil
+	}
+	reason, _, _ = strings.Cut(reason, "\n")
+	switch reason = strings.TrimSpace(reason); reason {
+	case "File exists":
+		return fmt.Errorf("%w: %w", errRouteRejected, unix.EEXIST)
+	case "not in table":
+		return fmt.Errorf("%w: %w", errRouteRejected, unix.ESRCH)
+	}
+	return fmt.Errorf("%w: %s", errRouteRejected, reason)
 }
 
 // runOut runs a command with LC_ALL=C and returns combined output.

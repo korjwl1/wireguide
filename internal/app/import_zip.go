@@ -7,7 +7,6 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/korjwl1/wireguide/internal/config"
 )
@@ -19,34 +18,6 @@ type ZipImportResult struct {
 	// Warnings carries non-blocking lint findings for an entry that
 	// imported successfully (e.g. a shared interface Address).
 	Warnings []config.Diagnostic `json:"warnings,omitempty"`
-}
-
-// zipUniqueName returns a tunnel name that doesn't conflict with existing ones.
-func (s *TunnelService) zipUniqueName(base string) (string, error) {
-	names, err := s.tunnelStore.List()
-	if err != nil {
-		return "", err
-	}
-	exists := func(name string) bool {
-		for _, existing := range names {
-			if strings.EqualFold(existing, name) {
-				return true
-			}
-		}
-		return false
-	}
-	if !exists(base) {
-		return base, nil
-	}
-	for i := 1; i < 1000; i++ {
-		suffix := fmt.Sprintf("-%d", i)
-		candidate := base[:min(len(base), 64-len(suffix))] + suffix
-		if !exists(candidate) {
-			return candidate, nil
-		}
-	}
-	suffix := fmt.Sprintf("-%d", time.Now().UnixMilli())
-	return base[:min(len(base), 64-len(suffix))] + suffix, nil
 }
 
 // ImportZip extracts all .conf files from a zip archive and imports each one.
@@ -61,7 +32,7 @@ func (s *TunnelService) ImportZip(path string) ([]ZipImportResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxZipDataSize {
+	if !importableMode(info.Mode(), func() bool { return isCloudFile(f) }) || info.Size() > maxZipDataSize {
 		return nil, fmt.Errorf("zip must be a regular file of at most %d bytes", maxZipDataSize)
 	}
 	r, err := zip.NewReader(f, info.Size())
@@ -144,7 +115,7 @@ func (s *TunnelService) importZipReader(r *zip.Reader) ([]ZipImportResult, error
 			continue
 		}
 		baseName := strings.TrimSuffix(filepath.Base(f.Name), filepath.Ext(f.Name))
-		name, err := s.zipUniqueName(baseName)
+		name, err := s.UniqueTunnelName(baseName)
 		if err != nil {
 			results = append(results, ZipImportResult{Name: baseName, Error: err.Error()})
 			continue

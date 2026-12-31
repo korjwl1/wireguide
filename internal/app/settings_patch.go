@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/korjwl1/wireguide/internal/autostart"
 	"github.com/korjwl1/wireguide/internal/storage"
@@ -30,6 +31,8 @@ type SettingsPatch struct {
 	ListPaneWidth   *int    `json:"list_pane_width,omitempty"`
 	// NotifyAutoChanges is GUI-only: no helper side effect to apply.
 	NotifyAutoChanges *bool `json:"notify_auto_changes,omitempty"`
+	// WatchFolder is GUI-only; "" turns the watch folder off.
+	WatchFolder *string `json:"watch_folder,omitempty"`
 }
 
 func (p SettingsPatch) apply(s *storage.Settings) {
@@ -48,6 +51,7 @@ func (p SettingsPatch) apply(s *storage.Settings) {
 	assignSetting(&s.ListActiveOnTop, p.ListActiveOnTop)
 	assignSetting(&s.ListPaneWidth, p.ListPaneWidth)
 	assignSetting(&s.NotifyAutoChanges, p.NotifyAutoChanges)
+	assignSetting(&s.WatchFolder, p.WatchFolder)
 	if p.AutoUpdateCheck != nil {
 		value := *p.AutoUpdateCheck
 		s.AutoUpdateCheck = &value
@@ -75,6 +79,13 @@ func (s *TunnelService) UpdateSettings(p SettingsPatch) error {
 		normalized := kind.String()
 		p.TunnelBackend = &normalized
 	}
+	if p.WatchFolder != nil && *p.WatchFolder != "" {
+		folder := filepath.Clean(*p.WatchFolder)
+		if err := validateWatchFolder(folder, s.tunnelStore.Dir()); err != nil {
+			return err
+		}
+		p.WatchFolder = &folder
+	}
 	var previous, current storage.Settings
 	if err := s.settingsStore.Update(func(settings *storage.Settings) error {
 		previous = *settings
@@ -85,6 +96,9 @@ func (s *TunnelService) UpdateSettings(p SettingsPatch) error {
 		return err
 	}
 	notifyGUIPreferencesChanged()
+	if p.WatchFolder != nil && s.folderWatcher != nil {
+		s.folderWatcher.Rescan()
+	}
 	var failures []error
 	apply := func(name string, action func() error) {
 		if err := action(); err != nil {

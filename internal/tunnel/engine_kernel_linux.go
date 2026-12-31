@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/netip"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -33,15 +32,15 @@ type kernelEngine struct {
 	closed bool
 }
 
-func newKernelEngine(cfg, resolved *config.WireGuardConfig, resolvedEndpointIPs, resolvedEndpoints []string) (*Engine, error) {
-	return newKernelEngineWithDataDir(cfg, resolved, resolvedEndpointIPs, resolvedEndpoints, "")
+func newKernelEngine(cfg, resolved *config.WireGuardConfig, resolvedEndpoints []string) (*Engine, error) {
+	return newKernelEngineWithDataDir(cfg, resolved, resolvedEndpoints, "")
 }
 
 // newKernelEngineWithDataDir creates the link through rtnetlink with a random
 // requested ifindex. With a dataDir, a durable intent is written before
 // RTM_NEWLINK so a crash at any point before the first ActiveTunnelState
 // save is recoverable without touching foreign devices.
-func newKernelEngineWithDataDir(cfg, resolved *config.WireGuardConfig, resolvedEndpointIPs, resolvedEndpoints []string, dataDir string) (*Engine, error) {
+func newKernelEngineWithDataDir(cfg, resolved *config.WireGuardConfig, resolvedEndpoints []string, dataDir string) (*Engine, error) {
 	name := platformTUNName(runtime.GOOS, cfg.Name)
 	backend, err := kernelLinkBackendFactory()
 	if err != nil {
@@ -75,10 +74,9 @@ func newKernelEngineWithDataDir(cfg, resolved *config.WireGuardConfig, resolvedE
 
 	slog.Info("WireGuard kernel interface created", "interface", name, "ifindex", link.kernelLinkIndex())
 	return &Engine{
-		kernel:              &kernelEngine{iface: name, link: link},
-		ifaceName:           name,
-		resolvedEndpointIPs: resolvedEndpointIPs,
-		resolvedEndpoints:   resolvedEndpoints,
+		kernel:            &kernelEngine{iface: name, link: link},
+		ifaceName:         name,
+		resolvedEndpoints: resolvedEndpoints,
 	}, nil
 }
 
@@ -272,43 +270,4 @@ func (e *kernelEngine) Status(tunnelName string, connectedAt time.Time) (*Connec
 		return nil, errors.New("kernel WireGuard interface is closed")
 	}
 	return GetStatus(e.iface, tunnelName, connectedAt)
-}
-
-func (e *kernelEngine) CurrentEndpointIPs() ([]string, error) {
-	e.mu.Lock()
-	closed := e.closed
-	iface := e.iface
-	e.mu.Unlock()
-	if closed {
-		return nil, errors.New("kernel WireGuard interface is closed")
-	}
-
-	client, err := wgctrl.New()
-	if err != nil {
-		return nil, fmt.Errorf("opening wgctrl client: %w", err)
-	}
-	defer client.Close()
-	dev, err := client.Device(iface)
-	if err != nil {
-		return nil, fmt.Errorf("querying device %s: %w", iface, err)
-	}
-
-	seen := make(map[string]struct{}, len(dev.Peers))
-	endpoints := make([]string, 0, len(dev.Peers))
-	for _, peer := range dev.Peers {
-		if peer.Endpoint == nil {
-			continue
-		}
-		addr, ok := netip.AddrFromSlice(peer.Endpoint.IP)
-		if !ok {
-			continue
-		}
-		host := addr.Unmap().String()
-		if _, ok := seen[host]; ok {
-			continue
-		}
-		seen[host] = struct{}{}
-		endpoints = append(endpoints, host)
-	}
-	return endpoints, nil
 }

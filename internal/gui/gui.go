@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
+	"time"
 
 	wgapp "github.com/korjwl1/wireguide/internal/app"
 	"github.com/korjwl1/wireguide/internal/autostart"
@@ -70,6 +72,7 @@ func init() {
 	application.RegisterEvent[ipc.RecoveryWarningPayload]("recovery_warning")
 	application.RegisterEvent[WindowVisibilityEvent]("window_visibility")
 	application.RegisterEvent[ConnectRequestEvent]("connect_request")
+	application.RegisterEvent[wgapp.WatchFolderStatus]("watch_folder_status")
 }
 
 // Run starts the GUI process. Blocks until the Wails app exits.
@@ -335,6 +338,22 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 		})
 	}
 
+	// Watch folder (issue #60): imports run in the GUI because the folder
+	// and the tunnel configs belong to the user. The config watcher reports
+	// the resulting tunnel changes to the frontend.
+	watchFolder := func() (string, error) {
+		s, err := settingsStore.Load()
+		if err != nil {
+			return "", err
+		}
+		return s.WatchFolder, nil
+	}
+	folderWatcher := wgapp.NewFolderWatcher(tunnelService, storage.NewWatchFolderState(paths.ConfigDir))
+	tunnelService.SetFolderWatcher(folderWatcher)
+	app.Event.OnApplicationEvent(events.Common.SystemDidWake, func(*application.ApplicationEvent) {
+		folderWatcher.Rescan()
+	})
+
 	// 8. IPC event bridge + helper health monitor.
 	// The bridge owns the subscription and re-subscribes when the helper
 	// process restarts. The health monitor swaps the client in the holder.
@@ -342,8 +361,10 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	// so the 1 Hz status stream doesn't trigger IPC round-trips on every event.
 	bridge := newEventBridge(app, clients, trayMgr.setIconState, func(status domain.ConnectionStatus, source *ipc.Client) {
 		wgapp.ObserveHistoryStatus(tunnelService, status, source)
+		folderWatcher.ObserveActive(slices.Concat(status.ActiveTunnels, status.WantedTunnels))
 	}, trayMgr.quitApp)
 	bridge.notify = notify
+	bridge.onNetworkChange = folderWatcher.Rescan
 	bridge.start()
 
 	// Push the persisted log level to the helper now that the event
@@ -369,7 +390,24 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	// Watch config.json + the tunnels dir so external changes (the CLI)
 	// reflect in a running GUI. Shares the shutdown channel/WaitGroup.
 	healthWg.Add(1)
-	startConfigWatcher(app, configFilePath(paths.ConfigDir), paths.TunnelsDir, healthDone, &healthWg)
+	startConfigWatcher(app, configFilePath(paths.ConfigDir), paths.TunnelsDir, func() {
+		// Saving an unrelated setting must not re-read every watched file.
+		if folder, err := watchFolder(); err != nil || folder != folderWatcher.Status().Folder {
+			folderWatcher.Rescan()
+		}
+	}, healthDone, &healthWg)
+
+	// A filesystem call on an unmounted network share can outlive
+	// shutdown. Bound the wait separately from the other GUI workers.
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		folderWatcher.Run(watchFolder, func(status wgapp.WatchFolderStatus) {
+			if !appQuitting.Load() {
+				app.Event.Emit("watch_folder_status", status)
+			}
+		}, healthDone)
+	}()
 
 	// Remove what a self-update kept for after its restart (the replaced
 	// macOS bundle). Best-effort; off the startup path.
@@ -424,5 +462,10 @@ func Run(assetsHandler http.Handler, dataDir string) error {
 	instance.BeginShutdown()
 	stopHealth()
 	healthWg.Wait()
+	select {
+	case <-watchDone:
+	case <-time.After(time.Second):
+		slog.Warn("watch folder is still waiting for the filesystem during shutdown")
+	}
 	return err
 }

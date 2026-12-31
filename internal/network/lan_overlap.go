@@ -77,14 +77,14 @@ func isNonPhysicalIfaceName(name string) bool {
 // still wins. Default and split-default ranges (prefix length 0 or 1) are
 // never reported: those are full-tunnel routes, handled separately with an
 // endpoint bypass.
-func LocalNetworkOverlap(cidr string) (net.IP, bool) {
+func LocalNetworkOverlap(cidr string) (*net.IPNet, bool) {
 	return LocalNetworkOverlapIn(cidr, LocalPhysicalAddrs())
 }
 
 // LocalNetworkOverlapIn is LocalNetworkOverlap against an explicit snapshot
 // of local addresses (from LocalPhysicalAddrs), so callers checking many
 // ranges enumerate the interfaces once.
-func LocalNetworkOverlapIn(cidr string, locals []*net.IPNet) (net.IP, bool) {
+func LocalNetworkOverlapIn(cidr string, locals []*net.IPNet) (*net.IPNet, bool) {
 	_, ipnet, err := net.ParseCIDR(strings.TrimSpace(cidr))
 	if err != nil {
 		return nil, false
@@ -101,7 +101,7 @@ func LocalNetworkOverlapIn(cidr string, locals []*net.IPNet) (net.IP, bool) {
 		if lbits == bits && ones < lones {
 			continue
 		}
-		return local.IP, true
+		return local, true
 	}
 	return nil, false
 }
@@ -111,8 +111,8 @@ func LocalNetworkOverlapIn(cidr string, locals []*net.IPNet) (net.IP, bool) {
 func FirstLocalNetworkOverlap(cidrs []string) (cidr string, addr net.IP, ok bool) {
 	locals := LocalPhysicalAddrs()
 	for _, c := range cidrs {
-		if ip, hit := LocalNetworkOverlapIn(c, locals); hit {
-			return c, ip, true
+		if local, hit := LocalNetworkOverlapIn(c, locals); hit {
+			return c, local.IP, true
 		}
 	}
 	return "", nil, false

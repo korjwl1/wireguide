@@ -107,7 +107,7 @@ Settings & diagnostics:
   wireguide ctl set killswitch <on|off>       block non-VPN traffic if the tunnel drops
   wireguide ctl set dns-protection <on|off>   pin DNS to the tunnel
   wireguide ctl set healthcheck <on|off>      handshake monitor + auto-reconnect
-  wireguide ctl set pin-interface <on|off>    bind sockets to the upstream interface
+  wireguide ctl set pin-interface <on|off>    keep the VPN server route on the current adapter
   wireguide ctl set loglevel <debug|info|warn|error>
   wireguide ctl dnsleak                        check whether DNS leaks outside the tunnel
   wireguide ctl routes                         show the OS routing table

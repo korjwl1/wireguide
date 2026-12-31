@@ -125,7 +125,7 @@ func TestNewKernelEnginePreservesExistingInterface(t *testing.T) {
 	calls := installFakeIP(t, linkJSON(name, kernelOwnershipAliasPrefix+tunnel, "wireguard"), 1)
 
 	cfg := &config.WireGuardConfig{Name: tunnel}
-	if _, err := newKernelEngine(cfg, cfg, nil, nil); err == nil {
+	if _, err := newKernelEngine(cfg, cfg, nil); err == nil {
 		t.Fatal("newKernelEngine succeeded, want a creation error")
 	}
 

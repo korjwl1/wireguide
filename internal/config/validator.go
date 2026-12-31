@@ -50,6 +50,19 @@ func (r *ValidationResult) IsValid() bool {
 	return len(r.Errors) == 0
 }
 
+// ParseValid parses content and rejects it unless Validate passes, the check
+// every save path requires.
+func ParseValid(content string) (*WireGuardConfig, error) {
+	cfg, err := Parse(content)
+	if err != nil {
+		return nil, err
+	}
+	if result := Validate(cfg); !result.IsValid() {
+		return nil, fmt.Errorf("validation failed: %s", strings.Join(result.ErrorMessages(), "; "))
+	}
+	return cfg, nil
+}
+
 // Validate checks a WireGuardConfig for correctness and returns all errors found.
 func Validate(cfg *WireGuardConfig) *ValidationResult {
 	result := &ValidationResult{}

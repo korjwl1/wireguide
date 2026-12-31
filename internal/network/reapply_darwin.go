@@ -132,13 +132,6 @@ func (m *DarwinManager) reapply() {
 		newSet[ep] = true
 	}
 
-	// Keep live endpoint routes installed while changing their gateway.
-	// addBypassForIP uses route change for an existing host route, avoiding
-	// a delete-then-add interval in which /1 would point back at utun.
-	m.mu.Lock()
-	oldBypass := append([]string(nil), m.bypassEndpoints...)
-	m.mu.Unlock()
-
 	// Reuse the gateways already probed above — no need for a second pair
 	// of netstat calls. If the gateway changed between the probe and now
 	// (extremely unlikely), the next RTM event will trigger another reapply.
@@ -171,8 +164,7 @@ func (m *DarwinManager) reapply() {
 			continue
 		}
 		if !gatewayChanged && oldSet[ipStr] && !repair[ipStr] {
-			// Gateway didn't change and this endpoint already had a valid
-			// bypass route (preserved above). Skip.
+			// Same gateway, and this endpoint already has a valid bypass route.
 			continue
 		}
 		ip := net.ParseIP(ipStr)
@@ -193,33 +185,10 @@ func (m *DarwinManager) reapply() {
 		}
 	}
 	// Retire old endpoints only after the current set has been protected.
-	for _, ip := range oldBypass {
-		if newSet[ip] {
-			continue
-		}
-		family := "-inet"
-		if strings.Contains(ip, ":") {
-			family = "-inet6"
-		}
-		if err := run("route", "-q", "-n", "delete", family, ip); err != nil {
-			slog.Debug("bypass route delete failed (may already be gone)", "ip", ip, "error", err)
-		}
-	}
-	m.mu.Lock()
-	kept := m.bypassEndpoints[:0]
-	for _, ip := range m.bypassEndpoints {
-		if newSet[ip] {
-			kept = append(kept, ip)
-		}
-	}
-	m.bypassEndpoints = kept
-	m.mu.Unlock()
+	_ = m.removeBypasses(func(ip string) bool { return !newSet[ip] })
 
-	// Update cached state including upstream interface for bypass -ifscope.
-	// Resolve interface outside the lock to avoid blocking on netstat.
-	// pinInterface was snapshotted at function entry — use that value
-	// rather than re-reading the field, otherwise a concurrent
-	// SetPinInterface flip mid-reapply could leave us with mixed state.
+	// newUpstreamIface follows pinInterface as read at function entry, so a
+	// concurrent SetPinInterface cannot leave mixed state.
 	m.mu.Lock()
 	m.lastEndpoints = append([]string(nil), liveEndpoints...)
 	m.lastGatewayV4 = newGwV4

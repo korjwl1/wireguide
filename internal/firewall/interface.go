@@ -25,7 +25,8 @@ type FirewallManager interface {
 	// connects WHILE the kill switch is already enabled. No-op if the kill
 	// switch is off. ifaceAddresses has the same meaning as EnableKillSwitch
 	// (and is ignored on platforms whose firewall keys only on interface).
-	// Idempotent for the same tunnel name.
+	// Calling it again for the same interface replaces that interface's
+	// endpoint permits.
 	AddKillSwitchTunnel(interfaceName string, ifaceAddresses []string, endpoints []string) error
 
 	// RemoveKillSwitchTunnel removes the per-tunnel permits that
@@ -48,7 +49,7 @@ type FirewallManager interface {
 	// IP+port + tunnel LUID) so it never interferes with normal user
 	// traffic on the tunnel.
 	//
-	// Caller passes "ip:port" pairs (the same form ResolvedEndpoints
+	// Caller passes "ip:port" pairs (the form Engine.ResolvedEndpoints
 	// returns). No-op + nil return on non-Windows: macOS and Linux have
 	// fwmark / interface-binding alternatives that wireguard-go already
 	// uses, so the loop class doesn't surface there.

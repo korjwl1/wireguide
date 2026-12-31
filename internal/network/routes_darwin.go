@@ -3,6 +3,7 @@
 package network
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // AddRoutes installs routes for AllowedIPs. For /0 (full tunnel) it uses
@@ -43,8 +46,8 @@ func (m *DarwinManager) AddRoutes(ifaceName string, allowedIPs []string, fullTun
 		if existing, _ := runOut("route", "-n", "get", family, cidr); routeUsesInterface(existing, ifaceName) {
 			continue
 		}
-		if err := run("route", "-q", "-n", "add", family, cidr, "-interface", ifaceName); err != nil {
-			return fmt.Errorf("adding route %s: %w", cidr, err)
+		if err := addTunnelRoute(family, cidr, ifaceName); err != nil {
+			return err
 		}
 	}
 
@@ -164,19 +167,17 @@ func (m *DarwinManager) AddRoutes(ifaceName string, allowedIPs []string, fullTun
 	// matched by 0.0.0.0/1 or 128.0.0.0/1 already has a longest-prefix /32
 	// pointing at the physical gateway.
 	if hasV4Default {
-		if err := run("route", "-q", "-n", "add", "-inet", "0.0.0.0/1", "-interface", ifaceName); err != nil {
-			return fmt.Errorf("adding 0.0.0.0/1: %w", err)
-		}
-		if err := run("route", "-q", "-n", "add", "-inet", "128.0.0.0/1", "-interface", ifaceName); err != nil {
-			return fmt.Errorf("adding 128.0.0.0/1: %w", err)
+		for _, cidr := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
+			if err := addTunnelRoute("-inet", cidr, ifaceName); err != nil {
+				return err
+			}
 		}
 	}
 	if hasV6Default {
-		if err := run("route", "-q", "-n", "add", "-inet6", "::/1", "-interface", ifaceName); err != nil {
-			return fmt.Errorf("adding ::/1: %w", err)
-		}
-		if err := run("route", "-q", "-n", "add", "-inet6", "8000::/1", "-interface", ifaceName); err != nil {
-			return fmt.Errorf("adding 8000::/1: %w", err)
+		for _, cidr := range []string{"::/1", "8000::/1"} {
+			if err := addTunnelRoute("-inet6", cidr, ifaceName); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -224,6 +225,20 @@ func (m *DarwinManager) AddRoutes(ifaceName string, allowedIPs []string, fullTun
 	return nil
 }
 
+// addTunnelRoute routes cidr into the tunnel. As with wg-quick, a route that
+// the LAN or another VPN already owns stays in place and the connect goes on.
+func addTunnelRoute(family, cidr, ifaceName string) error {
+	err := run("route", "-q", "-n", "add", family, cidr, "-interface", ifaceName)
+	if errors.Is(err, errRouteRejected) {
+		slog.Warn("tunnel route not installed", "route", cidr, "interface", ifaceName, "error", err)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("adding route %s: %w", cidr, err)
+	}
+	return nil
+}
+
 // installBlackholeBypass installs a /32 (or /128) route to the given
 // peer endpoint IP pointing at loopback with -blackhole. Used as a
 // loop-firewall in the reapply (network-change) path when the upstream
@@ -255,15 +270,56 @@ func (m *DarwinManager) installBlackholeBypass(ipStr string, isV6 bool) {
 	m.recordBypass(ipStr)
 }
 
-func (m *DarwinManager) recordBypass(ipStr string) {
+func (m *DarwinManager) recordBypass(ip string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, existing := range m.bypassEndpoints {
-		if existing == ipStr {
-			return
+	if !slices.Contains(m.bypassEndpoints, ip) {
+		m.bypassEndpoints = append(m.bypassEndpoints, ip)
+	}
+}
+
+// Caller holds routeMu. Keep failed deletes available for teardown retry.
+func (m *DarwinManager) removeBypasses(match func(string) bool) error {
+	m.mu.Lock()
+	ips := slices.Clone(m.bypassEndpoints)
+	m.mu.Unlock()
+	var result error
+	kept := ips[:0]
+	for _, ip := range ips {
+		if match != nil && !match(ip) {
+			kept = append(kept, ip)
+			continue
+		}
+		family := "-inet"
+		if strings.Contains(ip, ":") {
+			family = "-inet6"
+		}
+		if err := run("route", "-q", "-n", "delete", family, ip); err != nil && !errors.Is(err, unix.ESRCH) {
+			slog.Debug("bypass route delete failed", "ip", ip, "error", err)
+			result = errors.Join(result, err)
+			kept = append(kept, ip)
 		}
 	}
-	m.bypassEndpoints = append(m.bypassEndpoints, ipStr)
+	m.mu.Lock()
+	m.bypassEndpoints = kept
+	m.mu.Unlock()
+	return result
+}
+
+// pinnedHostRoute returns the route(8) arguments for a host route via gw,
+// kept on iface when that is set. It uses -ifp and never -ifscope:
+// wireguard-go does not bind its socket, and an unbound socket skips scoped
+// routes, so the encrypted packets would follow the /1 routes back into the
+// tunnel. An IPv6 gateway already names its adapter (fe80::1%en0).
+func pinnedHostRoute(ip string, isV6 bool, gw, iface string) []string {
+	if isV6 {
+		return []string{"-inet6", ip, "-gateway", gw}
+	}
+	args := []string{"-inet", ip, "-gateway", gw}
+	if iface != "" {
+		args = append(args, "-ifp", iface)
+	}
+	return args
 }
 
 // addBypassForIP installs a host route for one already-resolved peer endpoint
@@ -304,38 +360,37 @@ func (m *DarwinManager) addBypassForIP(ipStr, gwV4, gwV6 string, gwV4Err, gwV6Er
 	// A blackhole's flags survive RTM_CHANGE. Replace it with sends
 	// paused, rather than leaving the tunnel permanently blackholed.
 	if existing, err := lookupEndpointRoute(ipStr); err == nil && existing.blocksTraffic() {
-		if err := run("route", "-q", "-n", "delete", family, ipStr); err != nil {
+		if err := run("route", "-q", "-n", "delete", family, ipStr); err != nil && !errors.Is(err, unix.ESRCH) {
 			return fmt.Errorf("remove blocked endpoint route %s: %w", ipStr, err)
 		}
 	}
 
-	// Use the cached upstream interface to pin the bypass route with
-	// -ifscope. This prevents macOS from flapping between WiFi and
-	// Ethernet when both are active.
+	// Pin the bypass route to the cached upstream interface. This prevents
+	// macOS from flapping between WiFi and Ethernet when both are active.
 	m.mu.Lock()
 	iface := m.lastUpstreamIface
 	m.mu.Unlock()
 
 	// Try `route add` first, fall back to `route change` if the kernel
 	// already has a route for this host (common when reconnecting).
-	if iface != "" {
-		if err := run("route", "-q", "-n", "add", family, ipStr, "-gateway", gw, "-ifscope", iface); err != nil {
-			if err2 := run("route", "-q", "-n", "change", family, ipStr, "-gateway", gw, "-ifscope", iface); err2 != nil {
-				// Fallback: try without -ifscope in case the OS rejects it
-				slog.Debug("ifscope route failed, falling back to unscoped", "ip", ipStr, "iface", iface)
-				if err3 := run("route", "-q", "-n", "add", family, ipStr, "-gateway", gw); err3 != nil {
-					if err4 := run("route", "-q", "-n", "change", family, ipStr, "-gateway", gw); err4 != nil {
-						return fmt.Errorf("bypass route %s via %s (ifscope %s failed, unscoped also failed): %v", ipStr, gw, iface, err4)
-					}
-				}
-			}
+	set := func(iface string) error {
+		args := pinnedHostRoute(ipStr, isV6, gw, iface)
+		err := run("route", append([]string{"-q", "-n", "add"}, args...)...)
+		if err == nil {
+			return nil
 		}
-	} else {
-		if err := run("route", "-q", "-n", "add", family, ipStr, "-gateway", gw); err != nil {
-			if err2 := run("route", "-q", "-n", "change", family, ipStr, "-gateway", gw); err2 != nil {
-				return fmt.Errorf("bypass route %s via %s: add=%v, change=%v", ipStr, gw, err, err2)
-			}
+		if err2 := run("route", append([]string{"-q", "-n", "change"}, args...)...); err2 != nil {
+			return fmt.Errorf("bypass route %s via %s: add=%v, change=%v", ipStr, gw, err, err2)
 		}
+		return nil
+	}
+	err := set(iface)
+	if err != nil && iface != "" {
+		slog.Debug("pinned route failed, falling back to an unpinned one", "ip", ipStr, "iface", iface, "error", err)
+		err = set("")
+	}
+	if err != nil {
+		return err
 	}
 	m.recordBypass(ipStr)
 	return nil
@@ -364,15 +419,9 @@ func (m *DarwinManager) RemoveRoutes(ifaceName string, allowedIPs []string, full
 	m.deleteInterfaceRoutes(ifaceName, "inet")
 	m.deleteInterfaceRoutes(ifaceName, "inet6")
 
-	// Snapshot bypass list under the lock, then delete outside.
-	// Also clear lastDNS / lastMTU here so a delayed reapply
-	// callback that the monitor.Stop() above couldn't preempt
-	// (e.g. callback was past its mu.Unlock() but before its
-	// applyDNS call) doesn't re-write the now-defunct DNS overrides
-	// on every networksetup service.
+	// A reapply still waiting for routeMu must find no interface and return,
+	// instead of writing the old DNS to every network service again.
 	m.mu.Lock()
-	bypass := m.bypassEndpoints
-	m.bypassEndpoints = nil
 	m.lastIface = ""
 	m.lastEndpoints = nil
 	m.lastGatewayV4 = ""
@@ -383,15 +432,7 @@ func (m *DarwinManager) RemoveRoutes(ifaceName string, allowedIPs []string, full
 	m.lastMTU = 0
 	m.mu.Unlock()
 
-	for _, ip := range bypass {
-		family := "-inet"
-		if strings.Contains(ip, ":") {
-			family = "-inet6"
-		}
-		if err := run("route", "-q", "-n", "delete", family, ip); err != nil {
-			slog.Debug("bypass route delete failed (may already be gone)", "ip", ip, "error", err)
-		}
-	}
+	_ = m.removeBypasses(nil)
 	return nil
 }
 

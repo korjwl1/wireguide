@@ -8,6 +8,9 @@ import { Create as $Create } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as app$0 from "../../../../korjwl1/wireguide/internal/app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as domain$0 from "../../../../korjwl1/wireguide/internal/domain/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -31,7 +34,8 @@ function configure() {
         "status": $$createType7,
         "update-available": $$createType8,
         "update_progress": $$createType1,
-        "window_visibility": $$createType9,
+        "watch_folder_status": $$createType9,
+        "window_visibility": $$createType10,
     }));
 }
 
@@ -45,6 +49,7 @@ const $$createType5 = ipc$0.RecoveryWarningPayload.createFrom;
 const $$createType6 = ipc$0.SettingsChangedPayload.createFrom;
 const $$createType7 = domain$0.ConnectionStatus.createFrom;
 const $$createType8 = update$0.UpdateInfo.createFrom;
-const $$createType9 = gui$0.WindowVisibilityEvent.createFrom;
+const $$createType9 = app$0.WatchFolderStatus.createFrom;
+const $$createType10 = gui$0.WindowVisibilityEvent.createFrom;
 
 configure();

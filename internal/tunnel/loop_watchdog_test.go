@@ -3,7 +3,6 @@ package tunnel
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,13 +51,5 @@ func TestLoopWatchdogIgnoresResultAfterCancellation(t *testing.T) {
 	}
 	if tripped {
 		t.Fatal("cancelled watchdog tore down a replaced session")
-	}
-}
-
-func TestEndpointIPsFromUAPITracksLiveIPv4AndIPv6(t *testing.T) {
-	state := "endpoint=203.0.113.7:51820\nendpoint=[2001:db8::7]:12345\nendpoint=203.0.113.7:54321\nendpoint=example.com:1234\nendpoint=bad\n"
-	got := endpointIPsFromUAPI(state)
-	if !slices.Equal(got, []string{"203.0.113.7", "2001:db8::7"}) {
-		t.Fatalf("live endpoints = %v", got)
 	}
 }

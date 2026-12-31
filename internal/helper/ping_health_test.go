@@ -16,12 +16,14 @@ import (
 // No actual tunnel, routes or firewall state is touched by these tests.
 type pingRetryManager struct{ disconnects atomic.Int32 }
 
-func (*pingRetryManager) IsConnected() bool                       { return false }
-func (*pingRetryManager) ActiveTunnel() string                    { return "" }
-func (*pingRetryManager) Status() *tunnel.ConnectionStatus        { return nil }
-func (*pingRetryManager) AllStatuses() []*tunnel.ConnectionStatus { return nil }
-func (m *pingRetryManager) Disconnect() error                     { m.disconnects.Add(1); return nil }
-func (m *pingRetryManager) DisconnectTunnel(string) error         { return m.Disconnect() }
+func (*pingRetryManager) IsConnected() bool                         { return false }
+func (*pingRetryManager) ActiveTunnel() string                      { return "" }
+func (*pingRetryManager) StatusFor(string) *tunnel.ConnectionStatus { return nil }
+func (*pingRetryManager) AllStatuses() []*tunnel.ConnectionStatus   { return nil }
+func (m *pingRetryManager) Disconnect() error                       { m.disconnects.Add(1); return nil }
+func (m *pingRetryManager) DisconnectTunnel(string) error           { return m.Disconnect() }
+
+func (m *pingRetryManager) DisconnectTunnelIfCurrent(string, string) error { return m.Disconnect() }
 
 func TestSavedPingSettingsInvalidatePendingRetry(t *testing.T) {
 	for _, change := range []string{"disable", "targets", "rename", "delete"} {
@@ -95,5 +97,32 @@ func TestSavedPingSettingsInvalidatePendingRetry(t *testing.T) {
 				t.Fatalf("stale settings triggered disconnect=%d reconnect=%d", manager.disconnects.Load(), attempts.Load())
 			}
 		})
+	}
+}
+
+func TestHandshakeHealthCheckForAppliesSidecarOverride(t *testing.T) {
+	h := newPendingTestHelper(t, "review")
+	for _, tc := range []struct {
+		override string
+		global   bool
+		want     bool
+	}{
+		{"", true, true}, {"", false, false},
+		{healthcheck.OverrideOn, false, true}, {healthcheck.OverrideOn, true, true},
+		{healthcheck.OverrideOff, true, false}, {healthcheck.OverrideOff, false, false},
+	} {
+		if err := h.userTunnelStore.UpdateMeta("review", func(m *storage.TunnelMeta) { m.HealthCheck = tc.override }); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.handshakeHealthCheckFor("review", tc.global); got != tc.want {
+			t.Errorf("override %q global %v: got %v want %v", tc.override, tc.global, got, tc.want)
+		}
+	}
+	// Unknown tunnel (no sidecar) and no store both follow the global setting.
+	if !h.handshakeHealthCheckFor("missing", true) || h.handshakeHealthCheckFor("missing", false) {
+		t.Error("missing sidecar should follow global")
+	}
+	if !(&Helper{}).handshakeHealthCheckFor("x", true) {
+		t.Error("nil store should follow global")
 	}
 }

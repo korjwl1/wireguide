@@ -5,6 +5,7 @@ package tunnel
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/korjwl1/wireguide/internal/domain"
 	"github.com/korjwl1/wireguide/internal/network"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 type fakeLinkBackend struct {
@@ -774,14 +776,19 @@ func TestActiveStateKernelIfindexRoundTrip(t *testing.T) {
 }
 
 // fakeOwnedKernel is a kernelBackend backed by a real kernelLinkHandle.
-type fakeOwnedKernel struct{ *kernelLinkHandle }
+type fakeOwnedKernel struct {
+	*kernelLinkHandle
+}
 
 func (fakeOwnedKernel) Start() error   { return nil }
 func (k fakeOwnedKernel) Close() error { return k.releaseKernelLink() }
 func (fakeOwnedKernel) Status(string, time.Time) (*ConnectionStatus, error) {
 	return nil, errors.New("n/a")
 }
-func (fakeOwnedKernel) CurrentEndpointIPs() ([]string, error) { return nil, nil }
+func (fakeOwnedKernel) livePeers() (map[wgtypes.Key]livePeer, error) { return nil, nil }
+func (fakeOwnedKernel) setPeerEndpoint(wgtypes.Key, netip.AddrPort) error {
+	return errors.New("n/a")
+}
 
 type stateProbeNetMgr struct {
 	mockNetworkManager
@@ -830,7 +837,7 @@ func kernelTestManager(t *testing.T, dir string, f *fakeLinkBackend, nm *statePr
 		if err != nil {
 			return nil, err
 		}
-		return &Engine{kernel: fakeOwnedKernel{h}, ifaceName: testIface}, nil
+		return &Engine{kernel: fakeOwnedKernel{kernelLinkHandle: h}, ifaceName: testIface}, nil
 	}
 	nm.dataDir = dir
 	return &Manager{

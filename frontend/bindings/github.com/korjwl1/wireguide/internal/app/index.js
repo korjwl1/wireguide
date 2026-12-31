@@ -16,11 +16,14 @@ export {
     DNSServer,
     DomainCheck,
     KnownSSIDs,
+    LANOverlap,
     ProfileMutationResult,
     ResolveResult,
     RouteEntry,
     SettingsPatch,
     TunnelInfo,
     UpdateState,
+    WatchFileStatus,
+    WatchFolderStatus,
     ZipImportResult
 } from "./models.js";

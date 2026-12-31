@@ -35,7 +35,7 @@ func resolverPermits(cfgs map[string]*domain.WireGuardConfig, statuses []*tunnel
 				servers[ip.Unmap()] = true
 			}
 		}
-		if strings.EqualFold(cfg.Interface.Table, "off") {
+		if cfg.Interface.RoutesDisabled() {
 			continue
 		}
 		for _, peer := range cfg.Peers {

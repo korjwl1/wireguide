@@ -1,6 +1,8 @@
 package ipc
 
 import (
+	"slices"
+
 	"github.com/korjwl1/wireguide/internal/automation"
 	"github.com/korjwl1/wireguide/internal/domain"
 )
@@ -23,6 +25,9 @@ func (p PingResponse) GUIKnown() bool { return MinorOf(p.Version) >= 2 }
 // ConnectRequest is the parameter for Tunnel.Connect.
 type ConnectRequest struct {
 	Config *domain.WireGuardConfig `json:"config"`
+	// CheckStored makes the helper reject Config if it no longer matches the
+	// saved profile.
+	CheckStored bool `json:"check_stored,omitempty"`
 }
 
 // ConnectionStatus is the wire representation of the tunnel connection state.
@@ -105,9 +110,30 @@ type DeleteRequest struct {
 	Disconnect bool   `json:"disconnect,omitempty"`
 }
 
-// ActiveTunnelsResponse lists all currently active tunnel names.
+// ActiveTunnelsRequest is optional. If the tunnel named in AwaitIdle is in
+// use, the helper sends the next status even if unchanged, so a connection
+// that ends between two broadcasts is still noticed.
+type ActiveTunnelsRequest struct {
+	AwaitIdle string `json:"await_idle,omitempty"`
+}
+
+// ActiveTunnelsResponse lists connected or connecting tunnels (Names) and
+// tunnels the helper keeps up or will reconnect or restore (WantedTunnels).
 type ActiveTunnelsResponse struct {
-	Names []string `json:"names"`
+	Names         []string `json:"names"`
+	WantedTunnels []string `json:"wanted_tunnels,omitempty"`
+}
+
+func (r ActiveTunnelsResponse) InUse(name string) bool {
+	return slices.Contains(r.Names, name) || slices.Contains(r.WantedTunnels, name)
+}
+
+// CommitEditResponse distinguishes a deferral from a concurrent edit.
+// A zero value must never be mistaken for a successful publication.
+type CommitEditResponse struct {
+	Applied bool `json:"applied,omitempty"`
+	Busy    bool `json:"busy,omitempty"`
+	Changed bool `json:"changed,omitempty"`
 }
 
 // BoolResponse wraps a single bool.

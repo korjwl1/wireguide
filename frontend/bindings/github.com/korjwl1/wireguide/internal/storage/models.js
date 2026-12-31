@@ -209,7 +209,7 @@ export class Settings {
         }
         if (!("pin_interface" in $$source)) {
             /**
-             * pin bypass routes to upstream interface (-ifscope)
+             * pin bypass routes to upstream interface (macOS)
              * @member
              * @type {boolean}
              */
@@ -293,6 +293,16 @@ export class Settings {
              */
             this["notify_auto_changes"] = false;
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * WatchFolder is an absolute folder path whose WireGuard .conf files the
+             * GUI imports, and updates when they change (issue #60). Empty disables
+             * it. GUI-only: the helper never reads the folder.
+             * @member
+             * @type {string | undefined}
+             */
+            this["watch_folder"] = undefined;
+        }
         if (!("wifi_rules" in $$source)) {
             /**
              * WifiRules holds the LEGACY SSID-based auto-connect / auto-disconnect
@@ -325,10 +335,10 @@ export class Settings {
      * @returns {Settings}
      */
     static createFrom($$source = {}) {
-        const $$createField16_0 = $$createType0;
+        const $$createField17_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("wifi_rules" in $$parsedSource) {
-            $$parsedSource["wifi_rules"] = $$createField16_0($$parsedSource["wifi_rules"]);
+            $$parsedSource["wifi_rules"] = $$createField17_0($$parsedSource["wifi_rules"]);
         }
         return new Settings(/** @type {Partial<Settings>} */($$parsedSource));
     }

@@ -2,6 +2,15 @@
 // rows and "Try a name" box. Strings are never built here except through the
 // translator `tr` ($t), so every locale goes through i18n keys.
 
+// The detail panel receives validated host:port or [IPv6]:port values.
+// Look at all peers, since the summary shows only one endpoint.
+export function hasHostnameEndpoint(peers) {
+  return (peers || []).some((peer) => {
+    const host = /^([^:\s[\]]+):\d+$/.exec(peer.endpoint || '')?.[1];
+    return !!host && !/^(?:\d+\.){3}\d+$/.test(host);
+  });
+}
+
 // Splits an [Interface] DNS= list into servers, search domains and
 // "~domain" split-DNS (routing-only) domains, mirroring domain.ParseDNSEntries.
 export function parseDnsEntries(list) {

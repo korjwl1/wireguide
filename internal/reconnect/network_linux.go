@@ -8,6 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,12 +162,20 @@ func defaultRouteSnapshot() string {
 		defer v6.Close()
 	}
 	return routeSnapshot(v4, v6, func(iface string) bool {
-		if iface == "lo" {
-			return true
-		}
-		_, err := os.Stat("/sys/class/net/" + iface + "/tun_flags")
-		return err == nil
+		return iface == "lo" || isTunnelLink("/sys/class/net", iface)
 	})
+}
+
+// isTunnelLink reports whether iface is a tun/tap or kernel WireGuard link.
+// Only the former has tun_flags. /proc/net/ipv6_route lists every routing
+// table, so our own full-tunnel route is always among the candidates.
+func isTunnelLink(sysClassNet, iface string) bool {
+	dir := filepath.Join(sysClassNet, iface)
+	if _, err := os.Stat(filepath.Join(dir, "tun_flags")); err == nil {
+		return true
+	}
+	uevent, err := os.ReadFile(filepath.Join(dir, "uevent"))
+	return err == nil && slices.Contains(strings.Split(string(uevent), "\n"), "DEVTYPE=wireguard")
 }
 
 type defaultRoute struct {

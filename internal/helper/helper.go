@@ -59,12 +59,16 @@ func startupGraceFor(activated bool) time.Duration {
 
 // Helper holds the helper process state.
 type Helper struct {
-	server      *ipc.Server
-	activated   bool
-	guiSeen     atomic.Bool
-	guiSeenCh   chan struct{}
-	guiSeenOnce sync.Once
-	armedGrace  time.Duration
+	ddnsJobs     chan []ddnsSession
+	ddnsMu       sync.Mutex
+	ddnsOutages  map[string]ddnsOutage // by tunnel name; guarded by ddnsMu
+	server       *ipc.Server
+	activated    bool
+	guiSeen      atomic.Bool
+	repeatStatus atomic.Bool // one status sample requested by a deferred watch-folder edit
+	guiSeenCh    chan struct{}
+	guiSeenOnce  sync.Once
+	armedGrace   time.Duration
 	// Startup restore owns a lifetime lease until its first attempts finish.
 	// Guarded by mu; connect rollback and pending registration are separate.
 	restoreInProgress bool
@@ -295,6 +299,7 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	manager.SetEndpointProtector(fw)
 
 	h := &Helper{
+		ddnsJobs:        make(chan []ddnsSession, 1),
 		activated:       activated,
 		guiSeenCh:       make(chan struct{}),
 		server:          ipc.NewServer(listener, ownerUID).WithOwnerSID(ownerSID),
@@ -338,7 +343,7 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	// LaunchDaemon plist passed in (`--uid=501` typically). Helper
 	// runs as root, so os.UserHomeDir() returns /var/root — useless.
 	// Each platform derives the profile directory of the invoking user.
-	if appSupport, err := deriveUserAppSupport(ownerUID); err == nil && appSupport != "" {
+	if appSupport, err := deriveUserAppSupport(ownerUID, ownerSID); err == nil && appSupport != "" {
 		h.userAppSupport = appSupport
 		h.userFileUID = &ownerUID
 		h.userFileSID = ownerSID
@@ -378,10 +383,12 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	h.monitor = reconnect.NewMonitor(manager, h.reconnectFn, h.onReconnectState, reconnect.DefaultConfig())
 	h.monitor.SetFirewallCallbacks(h.suspendFirewall, h.resumeFirewall)
 	h.monitor.SetReconnectPreflight(h.prepareReconnect)
+	h.monitor.SetHealthCheckFilter(h.handshakeHealthCheckFor)
 	// Wake/network triggers must also fire when nothing is active but a
 	// persisted desired state says tunnels are wanted (helper crash-restart
 	// whose restore failed; issue #44).
 	h.monitor.SetDesiredActiveFn(h.desiredActiveFn)
+	h.monitor.SetNetworkChangeFn(func() { h.server.Broadcast(ipc.EventNetworkChanged, ipc.Empty{}) })
 	h.restoreUserSettings()
 	h.monitor.Start()
 
@@ -419,6 +426,7 @@ func Run(addr string, ownerUID int, ownerSID, dataDir string, restoreDesired boo
 	// helper background task.
 	h.goSafe("latencyLoop", h.latencyLoop)
 	h.goSafe("pingHealthLoop", h.pingHealthLoop)
+	h.goSafe("ddnsLoop", h.ddnsLoop)
 	h.goSafe("dnsReconcileLoop", h.dnsReconcileLoop)
 
 	// Start Wi-Fi SSID monitor. On change we broadcast the event for

@@ -5,8 +5,6 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,16 +19,6 @@ import (
 // when the helper reports a failure — otherwise the notifier would report a
 // failed user connect as a change "outside the app".
 func TestTunnelServiceRecordsUserActions(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "wgu-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	l, err := ipc.Listen(filepath.Join(dir, "s"), -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := ipc.NewServer(l)
 	store := storage.NewTunnelStore(t.TempDir())
 	cfg := &config.WireGuardConfig{Name: "office-vpn"}
 	cfg.Interface.PrivateKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
@@ -39,31 +27,23 @@ func TestTunnelServiceRecordsUserActions(t *testing.T) {
 	}
 	s := &TunnelService{tunnelStore: store, userActions: NewUserActions()}
 
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) {
-		return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil
-	})
 	var duringConnect, duringDisconnect, duringDisconnectTunnel atomic.Bool
-	server.Handle(ipc.MethodConnect, func(json.RawMessage) (interface{}, error) {
-		duringConnect.Store(s.userActions.Recent("office-vpn", true, time.Now()))
-		return nil, errors.New("connect failed")
+	client := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodConnect, func(json.RawMessage) (interface{}, error) {
+			duringConnect.Store(s.userActions.Recent("office-vpn", true, time.Now()))
+			return nil, errors.New("connect failed")
+		})
+		server.Handle(ipc.MethodDisconnect, func(params json.RawMessage) (interface{}, error) {
+			var req ipc.DisconnectRequest
+			_ = json.Unmarshal(params, &req)
+			if req.TunnelName == "" {
+				duringDisconnect.Store(s.userActions.Recent("anything", false, time.Now()))
+			} else {
+				duringDisconnectTunnel.Store(s.userActions.Recent(req.TunnelName, false, time.Now()))
+			}
+			return ipc.Empty{}, nil
+		})
 	})
-	server.Handle(ipc.MethodDisconnect, func(params json.RawMessage) (interface{}, error) {
-		var req ipc.DisconnectRequest
-		_ = json.Unmarshal(params, &req)
-		if req.TunnelName == "" {
-			duringDisconnect.Store(s.userActions.Recent("anything", false, time.Now()))
-		} else {
-			duringDisconnectTunnel.Store(s.userActions.Recent(req.TunnelName, false, time.Now()))
-		}
-		return ipc.Empty{}, nil
-	})
-	go server.Serve()
-	defer server.Shutdown()
-	client, err := ipc.NewClient(filepath.Join(dir, "s"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
 	s.clients = ipc.NewClientHolder(client)
 
 	if s.userActions.Recent("office-vpn", true, time.Now()) {

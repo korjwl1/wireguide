@@ -51,7 +51,8 @@ func tunnelFilesSnapshot(dir string) ([]tunnelFileStamp, error) {
 
 // startConfigWatcher reflects CLI and external edits in the GUI using a 3 s
 // metadata poll. It runs while the window is hidden and stops on GUI shutdown.
-func startConfigWatcher(app *application.App, configPath, tunnelsDir string, done <-chan struct{}, wg *sync.WaitGroup) {
+// onConfigChanged, if set, runs after config.json changes.
+func startConfigWatcher(app *application.App, configPath, tunnelsDir string, onConfigChanged func(), done <-chan struct{}, wg *sync.WaitGroup) {
 	go func() {
 		defer wg.Done()
 		ticker := time.NewTicker(3 * time.Second)
@@ -77,6 +78,9 @@ func startConfigWatcher(app *application.App, configPath, tunnelsDir string, don
 			if m, err := fileMtime(); err == nil && !m.Equal(lastCfg) {
 				lastCfg = m
 				app.Event.Emit("config_changed", struct{}{})
+				if onConfigChanged != nil {
+					onConfigChanged()
+				}
 			}
 			if snapshot, err := tunnelFilesSnapshot(tunnelsDir); err == nil && !slices.Equal(snapshot, lastTun) {
 				lastTun = snapshot

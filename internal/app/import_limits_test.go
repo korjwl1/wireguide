@@ -125,3 +125,21 @@ func TestZipNamesRemainValidOnCollision(t *testing.T) {
 		t.Fatal("collision overwrote the first configuration")
 	}
 }
+
+func TestUniqueTunnelName(t *testing.T) {
+	s := &TunnelService{tunnelStore: storage.NewTunnelStore(t.TempDir())}
+	results, err := s.ImportZipData(zipConfigs(t, []string{"Work.conf", "회사.conf", strings.Repeat("a", 64) + ".conf"}))
+	if err != nil || results[1].Error != "" || results[1].Name != "tunnel" {
+		t.Fatalf("import: %+v, %v", results, err)
+	}
+	for raw, want := range map[string]string{
+		"home":                  "home",
+		"work":                  "work-1", // Work.conf is the same file on APFS and NTFS
+		"집":                     "tunnel-1",
+		strings.Repeat("a", 64): strings.Repeat("a", 62) + "-1",
+	} {
+		if got, err := s.UniqueTunnelName(raw); err != nil || got != want {
+			t.Errorf("UniqueTunnelName(%q) = %q, %v, want %q", raw, got, err, want)
+		}
+	}
+}

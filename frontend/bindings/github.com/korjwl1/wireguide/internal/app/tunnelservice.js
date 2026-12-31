@@ -100,6 +100,15 @@ export function CheckSSIDPermission() {
 }
 
 /**
+ * ChooseWatchFolder shows a native folder picker and returns the chosen
+ * folder, or "" when the user cancelled. It does not save the setting.
+ * @returns {$CancellablePromise<string>}
+ */
+export function ChooseWatchFolder() {
+    return $Call.ByID(4022960451);
+}
+
+/**
  * ClearConnectionHistory wipes the history file.
  * @returns {$CancellablePromise<void>}
  */
@@ -301,6 +310,19 @@ export function GetKnownSSIDs() {
 }
 
 /**
+ * GetLANOverlaps checks exactly the AllowedIPs shown in the preview. Taking
+ * just the ranges avoids opening a second, possibly newer profile and keeps
+ * the remaining configuration out of the request.
+ * @param {string[]} ranges
+ * @returns {$CancellablePromise<$models.LANOverlap[]>}
+ */
+export function GetLANOverlaps(ranges) {
+    return $Call.ByID(3276277334, ranges).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType15($result);
+    }));
+}
+
+/**
  * GetLocationAuthorization reports the GUI process's own macOS Location
  * Services state (authorized / denied / restricted / not_determined /
  * disabled / unknown). Read-only: it returns the last state CoreLocation
@@ -318,7 +340,7 @@ export function GetLocationAuthorization() {
  */
 export function GetRoutingTable() {
     return $Call.ByID(3049102509).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType15($result);
+        return $$createType17($result);
     }));
 }
 
@@ -327,7 +349,7 @@ export function GetRoutingTable() {
  */
 export function GetSettings() {
     return $Call.ByID(2393200110).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType17($result);
+        return $$createType19($result);
     }));
 }
 
@@ -339,7 +361,7 @@ export function GetSettings() {
  */
 export function GetStatus() {
     return $Call.ByID(3544552149).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType19($result);
+        return $$createType21($result);
     }));
 }
 
@@ -351,8 +373,28 @@ export function GetStatus() {
  */
 export function GetTunnelDetail(name) {
     return $Call.ByID(3171898132, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType21($result);
+        return $$createType23($result);
     }));
+}
+
+/**
+ * GetTunnelDynamicDNS reports whether the helper may refresh this profile's
+ * hostname endpoints while connected. Existing profiles default to off.
+ * @param {string} name
+ * @returns {$CancellablePromise<boolean>}
+ */
+export function GetTunnelDynamicDNS(name) {
+    return $Call.ByID(4184013657, name);
+}
+
+/**
+ * GetTunnelHealthCheck returns the tunnel's connection-check override: "on",
+ * "off" or "inherit" (follow the global setting).
+ * @param {string} name
+ * @returns {$CancellablePromise<string>}
+ */
+export function GetTunnelHealthCheck(name) {
+    return $Call.ByID(117513249, name);
 }
 
 /**
@@ -361,7 +403,7 @@ export function GetTunnelDetail(name) {
  */
 export function GetTunnelPingHealth(name) {
     return $Call.ByID(3816721483, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType22($result);
+        return $$createType24($result);
     }));
 }
 
@@ -371,7 +413,7 @@ export function GetTunnelPingHealth(name) {
  */
 export function GetUpdateState() {
     return $Call.ByID(3155746791).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType23($result);
+        return $$createType25($result);
     }));
 }
 
@@ -384,6 +426,16 @@ export function GetVersion() {
 }
 
 /**
+ * GetWatchFolderStatus returns the watch folder's current state.
+ * @returns {$CancellablePromise<$models.WatchFolderStatus>}
+ */
+export function GetWatchFolderStatus() {
+    return $Call.ByID(2988982068).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType26($result);
+    }));
+}
+
+/**
  * ImportConfig parses, validates, and saves a tunnel config under the given
  * name. Returns a TunnelInfo for optimistic UI display.
  * @param {string} name
@@ -392,7 +444,7 @@ export function GetVersion() {
  */
 export function ImportConfig(name, content) {
     return $Call.ByID(2459134310, name, content).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType25($result);
+        return $$createType28($result);
     }));
 }
 
@@ -406,7 +458,7 @@ export function ImportConfig(name, content) {
  */
 export function ImportQRFromBytes(data, name) {
     return $Call.ByID(3817928306, data, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType25($result);
+        return $$createType28($result);
     }));
 }
 
@@ -419,7 +471,7 @@ export function ImportQRFromBytes(data, name) {
  */
 export function ImportQRFromPath(path, name) {
     return $Call.ByID(2544386800, path, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType25($result);
+        return $$createType28($result);
     }));
 }
 
@@ -431,7 +483,7 @@ export function ImportQRFromPath(path, name) {
  */
 export function ImportZip(path) {
     return $Call.ByID(976469479, path).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType27($result);
+        return $$createType30($result);
     }));
 }
 
@@ -443,7 +495,7 @@ export function ImportZip(path) {
  */
 export function ImportZipData(data) {
     return $Call.ByID(2432663343, data).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType27($result);
+        return $$createType30($result);
     }));
 }
 
@@ -461,7 +513,7 @@ export function ImportZipData(data) {
  */
 export function LintConfig(editing, content) {
     return $Call.ByID(165708614, editing, content).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType29($result);
+        return $$createType32($result);
     }));
 }
 
@@ -472,7 +524,7 @@ export function LintConfig(editing, content) {
  */
 export function ListTunnels() {
     return $Call.ByID(3587038916).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType30($result);
+        return $$createType33($result);
     }));
 }
 
@@ -487,7 +539,7 @@ export function ListTunnels() {
  */
 export function ListTunnelsLocal() {
     return $Call.ByID(3031176175).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType30($result);
+        return $$createType33($result);
     }));
 }
 
@@ -584,7 +636,7 @@ export function RenameTunnel(oldName, newName) {
  */
 export function ResolveHost(name) {
     return $Call.ByID(3083149897, name).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType32($result);
+        return $$createType35($result);
     }));
 }
 
@@ -596,7 +648,7 @@ export function ResolveHost(name) {
  */
 export function RunDNSLeakTest() {
     return $Call.ByID(2469114850).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType34($result);
+        return $$createType37($result);
     }));
 }
 
@@ -701,7 +753,7 @@ export function SetLogLevel(level) {
 }
 
 /**
- * SetPinInterface enables or disables -ifscope bypass route pinning.
+ * SetPinInterface enables or disables bypass route pinning.
  * @param {boolean} enabled
  * @returns {$CancellablePromise<void>}
  */
@@ -716,6 +768,29 @@ export function SetPinInterface(enabled) {
  */
 export function SetTunnelBackend(backend) {
     return $Call.ByID(1967609811, backend);
+}
+
+/**
+ * SetTunnelDynamicDNS changes only local metadata. The helper reads it while
+ * connected, so toggling this setting never requires a reconnect.
+ * @param {string} name
+ * @param {boolean} enabled
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetTunnelDynamicDNS(name, enabled) {
+    return $Call.ByID(1185969285, name, enabled);
+}
+
+/**
+ * SetTunnelHealthCheck persists the tunnel's connection-check override. The
+ * helper reads it before each handshake-based reconnect, so a change applies
+ * to the current connection.
+ * @param {string} name
+ * @param {string} value
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetTunnelHealthCheck(name, value) {
+    return $Call.ByID(830677997, name, value);
 }
 
 /**
@@ -762,12 +837,22 @@ export function SetUpdateScheduler(sched, store) {
 }
 
 /**
- * TunnelExists reports whether a tunnel with the given name is stored.
- * @param {string} name
+ * SplitDNSSupported reports whether this platform can apply a config with
+ * "~domain" DNS entries. When false, connecting such a config fails.
  * @returns {$CancellablePromise<boolean>}
  */
-export function TunnelExists(name) {
-    return $Call.ByID(1252108931, name);
+export function SplitDNSSupported() {
+    return $Call.ByID(3977972632);
+}
+
+/**
+ * UniqueTunnelName turns a file's base name into a valid tunnel name that no
+ * stored tunnel uses, adding "-1", "-2", … when it is taken.
+ * @param {string} raw
+ * @returns {$CancellablePromise<string>}
+ */
+export function UniqueTunnelName(raw) {
+    return $Call.ByID(2002521975, raw);
 }
 
 /**
@@ -784,7 +869,7 @@ export function TunnelExists(name) {
  */
 export function UpdateConfig(name, content) {
     return $Call.ByID(660046974, name, content).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType29($result);
+        return $$createType32($result);
     }));
 }
 
@@ -826,24 +911,27 @@ const $$createType10 = $Create.Array($$createType9);
 const $$createType11 = $models.CurrentNetwork.createFrom;
 const $$createType12 = $Create.Array($Create.Any);
 const $$createType13 = $models.KnownSSIDs.createFrom;
-const $$createType14 = $models.RouteEntry.createFrom;
+const $$createType14 = $models.LANOverlap.createFrom;
 const $$createType15 = $Create.Array($$createType14);
-const $$createType16 = storage$0.Settings.createFrom;
-const $$createType17 = $Create.Nullable($$createType16);
-const $$createType18 = domain$0.ConnectionStatus.createFrom;
+const $$createType16 = $models.RouteEntry.createFrom;
+const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = storage$0.Settings.createFrom;
 const $$createType19 = $Create.Nullable($$createType18);
-const $$createType20 = domain$0.WireGuardConfig.createFrom;
+const $$createType20 = domain$0.ConnectionStatus.createFrom;
 const $$createType21 = $Create.Nullable($$createType20);
-const $$createType22 = healthcheck$0.Config.createFrom;
-const $$createType23 = $models.UpdateState.createFrom;
-const $$createType24 = $models.TunnelInfo.createFrom;
-const $$createType25 = $Create.Nullable($$createType24);
-const $$createType26 = $models.ZipImportResult.createFrom;
-const $$createType27 = $Create.Array($$createType26);
-const $$createType28 = config$0.Diagnostic.createFrom;
-const $$createType29 = $Create.Array($$createType28);
-const $$createType30 = $Create.Array($$createType24);
-const $$createType31 = $models.ResolveResult.createFrom;
-const $$createType32 = $Create.Nullable($$createType31);
-const $$createType33 = $models.DNSLeakResult.createFrom;
-const $$createType34 = $Create.Nullable($$createType33);
+const $$createType22 = domain$0.WireGuardConfig.createFrom;
+const $$createType23 = $Create.Nullable($$createType22);
+const $$createType24 = healthcheck$0.Config.createFrom;
+const $$createType25 = $models.UpdateState.createFrom;
+const $$createType26 = $models.WatchFolderStatus.createFrom;
+const $$createType27 = $models.TunnelInfo.createFrom;
+const $$createType28 = $Create.Nullable($$createType27);
+const $$createType29 = $models.ZipImportResult.createFrom;
+const $$createType30 = $Create.Array($$createType29);
+const $$createType31 = config$0.Diagnostic.createFrom;
+const $$createType32 = $Create.Array($$createType31);
+const $$createType33 = $Create.Array($$createType27);
+const $$createType34 = $models.ResolveResult.createFrom;
+const $$createType35 = $Create.Nullable($$createType34);
+const $$createType36 = $models.DNSLeakResult.createFrom;
+const $$createType37 = $Create.Nullable($$createType36);

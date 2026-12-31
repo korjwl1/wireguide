@@ -3,6 +3,7 @@ package reconnect
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -55,6 +56,19 @@ func (m *mockManager) AllStatuses() []*tunnel.ConnectionStatus {
 		return []*tunnel.ConnectionStatus{m.status}
 	}
 	return nil
+}
+
+func (m *mockManager) StatusFor(name string) *tunnel.ConnectionStatus {
+	for _, status := range m.AllStatuses() {
+		if status != nil && status.TunnelName == name {
+			return status
+		}
+	}
+	return nil
+}
+
+func (m *mockManager) DisconnectTunnelIfCurrent(name, epoch string) error {
+	return m.DisconnectTunnel(name)
 }
 
 func (m *mockManager) Disconnect() error {
@@ -893,8 +907,9 @@ func TestMonitorLoop_SkipsWhenNotConnected(t *testing.T) {
 }
 
 func TestMonitorLoop_SkipsZeroHandshake(t *testing.T) {
-	// When Status() returns non-nil but LastHandshakeTime is zero (tunnel
-	// still initializing), monitorLoop should NOT trigger a reconnect.
+	// When Status() returns non-nil but LastHandshakeTime is zero and the
+	// tunnel has sent nothing (idle, or still initializing), monitorLoop
+	// should NOT trigger a reconnect.
 	var reconnectCalls atomic.Int32
 	reconnectFn := func(_ context.Context, name string) error {
 		reconnectCalls.Add(1)
@@ -1278,4 +1293,82 @@ func TestStopWaitsForRetryWorkerAndCanRestart(t *testing.T) {
 		t.Fatalf("restart: running=%v stale retries=%d", running, slots)
 	}
 	mon.Stop()
+}
+
+func TestCheckHandshakes_PerTunnelFilter(t *testing.T) {
+	stale := time.Now().Add(-10 * time.Minute)
+	for _, tc := range []struct {
+		name   string
+		global bool
+		filter func(string, bool) bool
+		want   []string
+	}{
+		{"no filter, global off", false, nil, nil},
+		{"no filter, global on", true, nil, []string{"a", "b"}},
+		{"filter only a, global off", false, func(n string, _ bool) bool { return n == "a" }, []string{"a"}},
+		{"filter only a, global on", true, func(n string, _ bool) bool { return n == "a" }, []string{"a"}},
+		{"filter excludes b, inherits global on", true, func(n string, g bool) bool { return n != "b" && g }, []string{"a"}},
+		{"filter inherits global off", false, func(_ string, g bool) bool { return g }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var got []string
+			mon, mgr, _ := newTestMonitor(testConfig(), func(_ context.Context, name string) error {
+				mu.Lock()
+				got = append(got, name)
+				mu.Unlock()
+				return nil
+			})
+			mgr.setConnected(true, "a")
+			mgr.allStatuses = []*tunnel.ConnectionStatus{
+				{TunnelName: "a", State: domain.StateConnected, LastHandshakeTime: stale},
+				{TunnelName: "b", State: domain.StateConnected, LastHandshakeTime: stale},
+			}
+			mon.running = true
+			mon.SetHealthCheck(tc.global)
+			mon.SetHealthCheckFilter(tc.filter)
+
+			mon.checkHandshakes(time.Now())
+
+			if len(tc.want) > 0 {
+				waitFor(t, 2*time.Second, "reconnects for stale tunnels", func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					return len(got) >= len(tc.want)
+				})
+			} else {
+				time.Sleep(100 * time.Millisecond)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("reconnected %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A per-tunnel "on" override must not bypass the wake grace or offline gates.
+func TestCheckHandshakes_FilterRespectsWakeGraceAndOffline(t *testing.T) {
+	rec := &reconnectRecorder{}
+	wake := time.Unix(5_000_000, 0)
+	clk := &fakeClock{t: wake}
+	nd := newOnlineDetector(true)
+	mon, _ := healthMonitor(t, rec, clk, wake.Add(-2*time.Hour), nd)
+	mon.SetHealthCheck(false)
+	mon.SetHealthCheckFilter(func(string, bool) bool { return true })
+	mon.noteWake()
+
+	mon.checkHandshakes(wake.Add(60 * time.Second)) // within grace
+	nd.online.Store(false)
+	mon.checkHandshakes(wake.Add(handshakeStaleThreshold + time.Minute)) // offline
+	time.Sleep(50 * time.Millisecond)
+	if rec.count() != 0 {
+		t.Fatalf("filtered tunnel reconnected during grace/offline: %d", rec.count())
+	}
+
+	nd.online.Store(true)
+	mon.checkHandshakes(wake.Add(handshakeStaleThreshold + time.Minute))
+	waitFor(t, 2*time.Second, "filtered tunnel reconnect", func() bool { return rec.sawName("t1") })
 }

@@ -20,7 +20,7 @@ type Settings struct {
 	KillSwitch    bool   `json:"kill_switch"`
 	DNSProtection bool   `json:"dns_protection"`
 	HealthCheck   bool   `json:"health_check"`  // periodic handshake age monitoring
-	PinInterface  bool   `json:"pin_interface"` // pin bypass routes to upstream interface (-ifscope)
+	PinInterface  bool   `json:"pin_interface"` // pin bypass routes to upstream interface (macOS)
 	LogLevel      string `json:"log_level"`     // "debug", "info", "warn", "error"
 	// TunnelBackend selects the WireGuard data plane: "userspace" (wireguard-go,
 	// with Wintun on Windows; default) or "kernel" (WireGuardNT on Windows, the
@@ -52,6 +52,11 @@ type Settings struct {
 	// bool is enough: Load starts from DefaultSettings, so a settings.json
 	// that predates the field keeps the default (false: opt-in).
 	NotifyAutoChanges bool `json:"notify_auto_changes"`
+
+	// WatchFolder is an absolute folder path whose WireGuard .conf files the
+	// GUI imports, and updates when they change (issue #60). Empty disables
+	// it. GUI-only: the helper never reads the folder.
+	WatchFolder string `json:"watch_folder,omitempty"`
 
 	// WifiRules holds the LEGACY SSID-based auto-connect / auto-disconnect
 	// policy. Retained for migration; superseded by Automation. Once

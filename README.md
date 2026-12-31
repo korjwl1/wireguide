@@ -63,7 +63,11 @@ That means most of WireGuide runs silently in the background.
 ### What the user sees
 
 - Drag-and-drop `.conf` import (also QR and ZIP)
+- In **Settings → General**, choose a **watch folder** to sync profiles across computers. WireGuide processes the first 256 regular `.conf` files in name order. It skips sync conflict copies. Tunnel names are ASCII, so files whose names differ only in other characters are numbered (`tunnel`, `tunnel-1`). A file with the same name as a manual profile takes over only if the settings match.
+  - Changes wait until the tunnel is disconnected and no longer waiting to reconnect. Deleting a source file keeps the tunnel. Deleting the tunnel in WireGuide stops that version of the file from bringing it back. A new edit to the file can import it again.
+  - Files changed on this computer are picked up right away. Edits made on another computer to an SMB or NFS share may only be found at the next check: at startup, on wake or after a network change.
 - A list of tunnels, each with one big toggle (sortable, resizable, optional compact mode)
+- Expand **What will change when you connect** on a disconnected tunnel to check its DNS settings, IPv4 and IPv6 ranges and potential overlaps with your local network.
 - A tray icon that shows whether you're connected
 - Per-tunnel **Automation** — connect or disconnect a tunnel automatically based on which network you're on (by Wi-Fi SSID, subnet, or the router's MAC address, with "is" / "is not" matching; rules are ordered by priority and drag-reorderable). On macOS 14+, Wi-Fi (SSID) rules need Location Services permission for WireGuide; without it the Wi-Fi name is unknown and "is not" SSID rules hold (see [below](#command-line))
 - A **command-line interface** (`wireguide ctl …`) for scripting — see below
@@ -73,7 +77,8 @@ That means most of WireGuide runs silently in the background.
 - **Sleep/wake recovery** — the tunnel comes back after the lid closes
 - **Route monitor** — keeps working when you move between Wi-Fi and Ethernet
 - **Kill switch** (opt-in, Settings) — uses the OS-native firewall (`pf` on macOS, WFP on Windows, `nftables` on Linux). The current reconnect path temporarily suspends firewall protection while rebuilding the tunnel; ordinary traffic can leave through the physical network during that interval. See [the reconnect policy](docs/DESIGN.md#firewall-suspension-during-reconnect).
-- **Health check + auto-reconnect** (opt-in, Settings) — reconnects when no new handshake arrives for 180 seconds. Each tunnel can also enable a ping check that reconnects when IP addresses inside the tunnel stop answering
+- **Health check + auto-reconnect** (opt-in, Settings or per tunnel) — reconnects when no new handshake arrives for 180 seconds. A tunnel that has never completed a handshake gets 180 seconds from its first outgoing traffic. Each tunnel can also enable a ping check that reconnects when IP addresses inside the tunnel stop answering
+- **Refresh peer addresses (DDNS)** (opt-in, tunnel details) — for peers with a hostname endpoint. While connected, WireGuide looks the name up about once a minute and, once two lookups agree on a new IP, updates that peer in place; the saved profile does not change. If the peer and DNS are lost together, for example because DNS runs through that tunnel, it reconnects the tunnel to look the address up again, even with health checks off globally. With the kill switch or DNS protection on, or health checks off for that tunnel, reconnect it yourself. On macOS, and on Linux with the default engine, a change between IPv4 and IPv6 waits for the next connect
 - **DNS protection** (opt-in, Settings) — DNS queries are pinned to the tunnel. Applied automatically for full-tunnel connections on Windows
 - **Conflict detection** — warns when another VPN (Tailscale, another WG interface) would step on routes, or when an active WireGuide tunnel already uses the same interface Address. The GUI offers to disconnect it first, the editor shows a note, and `wireguide ctl connect` prints a warning and proceeds
 - **Log flood control** — repeated wireguard-go error lines are written once per 60 seconds, with a `suppressed_repeats` count of the lines held back
@@ -172,6 +177,10 @@ installations update through Homebrew. Direct-download macOS apps and
 installer-managed Windows apps download the release, verify its signed
 checksums and artifact version, then install and relaunch. Unsupported
 installation layouts and Linux use the releases-page fallback.
+
+If a profile edit asks for an updated helper, quit WireGuide completely and
+reopen the updated app. Your saved profile stays unchanged until the helper
+can confirm that it is safe to apply the edit.
 
 A terminal `brew upgrade` does not restart an already-running app; quit and
 reopen WireGuide afterward. Installation or helper upgrades can require

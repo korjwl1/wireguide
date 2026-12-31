@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +22,12 @@ import (
 )
 
 // Engine wraps a WireGuard data plane. The userspace fields below are set
-// for wireguard-go + TUN; kernel is set instead when the Windows
-// WireGuardNT backend is selected. Exactly one of the two is active.
+// for wireguard-go + TUN; kernel is set instead when the kernel backend
+// (WireGuardNT on Windows, the in-kernel module on Linux) is selected.
+// Exactly one of the two is active.
 type Engine struct {
-	// kernel is non-nil when the engine is backed by the Windows kernel
-	// driver. The wireguard-go fields below stay nil in that case.
+	// kernel is non-nil on the kernel backend. The wireguard-go fields below
+	// stay nil in that case.
 	kernel kernelBackend
 
 	tunDevice    tun.Device
@@ -54,16 +56,15 @@ type Engine struct {
 	SocketPinV4 uint32
 	SocketPinV6 uint32
 
-	// resolvedEndpointIPs caches the IP address each peer endpoint was
-	// resolved to during NewEngine. The network adapter uses these when
-	// installing bypass routes, instead of doing a second round of DNS
-	// lookups AFTER the tunnel routes have been installed (which would
-	// create a chicken-and-egg loop — the DNS query itself would try to
-	// route through the tunnel that hasn't finished coming up yet).
-	resolvedEndpointIPs []string
+	// endpointsMu guards the two fields below: DDNS can change an endpoint
+	// while status readers are running.
+	endpointsMu       sync.RWMutex
+	endpointChangedAt time.Time
 
-	// resolvedEndpoints caches the full ip:port pairs for each peer
-	// endpoint. Used by the firewall to add port-specific allow rules.
+	// resolvedEndpoints holds the committed ip:port of every peer that has
+	// an endpoint, in config order. Connect resolves them before installing
+	// routes; a live DDNS update replaces one slot. Routes and firewall
+	// permits are built from it.
 	resolvedEndpoints []string
 }
 
@@ -117,8 +118,7 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 	// behaviour (it won't bring up a tunnel whose peer is unreachable).
 	resolvedCfg := *cfg
 	resolvedCfg.Peers = make([]config.PeerConfig, len(cfg.Peers))
-	var resolvedEndpointIPs []string
-	var resolvedEndpoints []string // ip:port pairs for firewall rules
+	var resolvedEndpoints []string
 	for i, p := range cfg.Peers {
 		resolvedCfg.Peers[i] = p
 		if p.Endpoint == "" {
@@ -142,14 +142,13 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 		// somewhere else, so this is a reasonable starting point.
 		resolved := net.JoinHostPort(ips[0], port)
 		resolvedCfg.Peers[i].Endpoint = resolved
-		resolvedEndpointIPs = append(resolvedEndpointIPs, ips[0])
-		resolvedEndpoints = append(resolvedEndpoints, net.JoinHostPort(ips[0], port))
+		resolvedEndpoints = append(resolvedEndpoints, resolved)
 	}
 
 	// The kernel backend owns its adapter lifecycle; the platform network
 	// manager still applies MTU/address/routes to the adapter it creates.
 	if kind == BackendKernel {
-		return newKernelEngineWithDataDir(cfg, &resolvedCfg, resolvedEndpointIPs, resolvedEndpoints, dataDir)
+		return newKernelEngineWithDataDir(cfg, &resolvedCfg, resolvedEndpoints, dataDir)
 	}
 
 	mtu := cfg.Interface.MTU
@@ -191,6 +190,9 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 
 	slog.Info("TUN device created", "interface", ifaceName)
 
+	// macOS: larger utun socket buffers and ENOBUFS write retry (#83).
+	tunDev = wrapPlatformTUN(tunDev, ifaceName)
+
 	// Use a verbose logger routed to slog so handshake failures / peer
 	// rejections / MTU issues aren't invisible. Previously this was
 	// LogLevelSilent which made debugging impossible.
@@ -203,13 +205,12 @@ func newEngineWithBackend(cfg *config.WireGuardConfig, kind BackendKind, dataDir
 	wgDev := device.NewDevice(tunDev, bind, logger)
 
 	engine := &Engine{
-		tunDevice:           tunDev,
-		wgDevice:            wgDev,
-		bind:                bind,
-		ifaceName:           ifaceName,
-		logLimiter:          logLimiter,
-		resolvedEndpointIPs: resolvedEndpointIPs,
-		resolvedEndpoints:   resolvedEndpoints,
+		tunDevice:         tunDev,
+		wgDevice:          wgDev,
+		bind:              bind,
+		ifaceName:         ifaceName,
+		logLimiter:        logLimiter,
+		resolvedEndpoints: resolvedEndpoints,
 	}
 
 	// Apply config using IpcSet (in-process, no UAPI socket needed)
@@ -335,21 +336,24 @@ func (e *Engine) Start() error {
 // InterfaceName returns the kernel interface name (utunN on macOS).
 func (e *Engine) InterfaceName() string { return e.ifaceName }
 
-// ResolvedEndpointIPs returns the IP addresses each peer endpoint was
-// resolved to at Connect time. Used by the network adapter for installing
-// bypass routes without re-running DNS through the tunnel.
+// ResolvedEndpointIPs returns the addresses of ResolvedEndpoints. Bypass
+// routes use them, so installing one never runs DNS through the tunnel.
 func (e *Engine) ResolvedEndpointIPs() []string {
-	result := make([]string, len(e.resolvedEndpointIPs))
-	copy(result, e.resolvedEndpointIPs)
-	return result
+	ips := e.ResolvedEndpoints()
+	for i, endpoint := range ips {
+		if host, _, err := net.SplitHostPort(endpoint); err == nil {
+			ips[i] = host
+		}
+	}
+	return ips
 }
 
-// ResolvedEndpoints returns the full ip:port pairs for each resolved peer
-// endpoint. Used by the firewall to add port-specific allow rules.
+// ResolvedEndpoints returns the committed ip:port of each peer endpoint. The
+// firewall builds port-specific allow rules from them.
 func (e *Engine) ResolvedEndpoints() []string {
-	result := make([]string, len(e.resolvedEndpoints))
-	copy(result, e.resolvedEndpoints)
-	return result
+	e.endpointsMu.RLock()
+	defer e.endpointsMu.RUnlock()
+	return slices.Clone(e.resolvedEndpoints)
 }
 
 // Close tears down the UAPI listener and the wireguard-go device (which in
@@ -394,35 +398,22 @@ func (e *Engine) IpcGet() (string, error) {
 	return e.wgDevice.IpcGet()
 }
 
-// CurrentEndpointIPs reads live peer endpoints in-process, including peer
-// roaming. It never resolves a hostname through the tunnel's DNS.
+// CurrentEndpointIPs returns the distinct addresses the device sends to now,
+// including roamed peers. It never resolves a hostname through the tunnel's
+// DNS. Addresses with a zone are left out: route lookups take plain ones.
 func (e *Engine) CurrentEndpointIPs() ([]string, error) {
-	if e.kernel != nil {
-		return e.kernel.CurrentEndpointIPs()
-	}
-	state, err := e.IpcGet()
+	peers, err := e.livePeers()
 	if err != nil {
 		return nil, err
 	}
-	return endpointIPsFromUAPI(state), nil
-}
-
-func endpointIPsFromUAPI(state string) []string {
-	seen := make(map[string]bool)
-	var endpoints []string
-	for _, line := range strings.Split(state, "\n") {
-		value, ok := strings.CutPrefix(line, "endpoint=")
-		if !ok {
-			continue
+	var ips []string
+	for _, peer := range peers {
+		if addr := peer.endpoint.Addr().Unmap(); addr.Zone() == "" {
+			ips = append(ips, addr.String())
 		}
-		host, _, err := net.SplitHostPort(value)
-		if err != nil || net.ParseIP(host) == nil || seen[host] {
-			continue
-		}
-		seen[host] = true
-		endpoints = append(endpoints, host)
 	}
-	return endpoints
+	slices.Sort(ips)
+	return slices.Compact(ips), nil
 }
 
 // buildIpcConfig creates the WireGuard IPC config string.
@@ -442,7 +433,7 @@ func buildIpcConfig(cfg *config.WireGuardConfig) (string, error) {
 		b.WriteString(fmt.Sprintf("listen_port=%d\n", cfg.Interface.ListenPort))
 	}
 	// FwMark is intentionally NOT set here in the UAPI config. The platform
-	// network manager sets it via `wg set <iface> fwmark <value>` AFTER
+	// network manager sets it (setFirewallMark on Linux) AFTER
 	// engine creation, which avoids a brief mismatch window on Linux
 	// full-tunnel where the platform installs fwmark-aware routing rules.
 	b.WriteString("replace_peers=true\n")

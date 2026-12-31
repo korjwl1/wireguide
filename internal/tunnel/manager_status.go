@@ -92,7 +92,7 @@ func (m *Manager) Status() *ConnectionStatus {
 			ActiveTunnels: activeTunnels,
 		}
 	}
-	status, err := getStatusForEngine(engine, cfgName, connectedAt)
+	status, err := engine.sessionStatus(cfgName, connectedAt)
 	if err != nil {
 		slog.Warn("failed to get status", "error", err)
 		return &ConnectionStatus{
@@ -136,7 +136,7 @@ func (m *Manager) StatusFor(name string) *ConnectionStatus {
 	if engine == nil {
 		return &ConnectionStatus{State: domain.StateDisconnected, TunnelName: cfgName}
 	}
-	status, err := getStatusForEngine(engine, cfgName, connectedAt)
+	status, err := engine.sessionStatus(cfgName, connectedAt)
 	if err != nil {
 		return &ConnectionStatus{State: domain.StateError, TunnelName: cfgName}
 	}
@@ -179,7 +179,7 @@ func (m *Manager) AllStatuses() []*ConnectionStatus {
 				out = append(out, &ConnectionStatus{State: domain.StateDisconnected, TunnelName: s.cfgName})
 				continue
 			}
-			st, err := getStatusForEngine(s.engine, s.cfgName, s.connectedAt)
+			st, err := s.engine.sessionStatus(s.cfgName, s.connectedAt)
 			if err != nil {
 				out = append(out, &ConnectionStatus{State: domain.StateError, TunnelName: s.cfgName})
 			} else {
@@ -209,50 +209,6 @@ func (m *Manager) IsTunnelConnected(name string) bool {
 	defer m.mu.Unlock()
 	e, ok := m.tunnels[name]
 	return ok && e.state == domain.StateConnected
-}
-
-// ResolvedEndpointIPs returns the union of pre-resolved endpoint IP addresses
-// from all active engines. Returns nil if no tunnel is connected.
-func (m *Manager) ResolvedEndpointIPs() []string {
-	m.mu.Lock()
-	var engines []*Engine
-	for _, e := range m.tunnels {
-		if e.engine != nil {
-			engines = append(engines, e.engine)
-		}
-	}
-	m.mu.Unlock()
-
-	if len(engines) == 0 {
-		return nil
-	}
-	var all []string
-	for _, eng := range engines {
-		all = append(all, eng.ResolvedEndpointIPs()...)
-	}
-	return all
-}
-
-// ResolvedEndpoints returns the union of pre-resolved endpoint ip:port pairs
-// from all active engines. Returns nil if no tunnel is connected.
-func (m *Manager) ResolvedEndpoints() []string {
-	m.mu.Lock()
-	var engines []*Engine
-	for _, e := range m.tunnels {
-		if e.engine != nil {
-			engines = append(engines, e.engine)
-		}
-	}
-	m.mu.Unlock()
-
-	if len(engines) == 0 {
-		return nil
-	}
-	var all []string
-	for _, eng := range engines {
-		all = append(all, eng.ResolvedEndpoints()...)
-	}
-	return all
 }
 
 // ActiveTunnel returns the name of the first connected (or connecting)
@@ -303,4 +259,31 @@ func (m *Manager) ConnectedInterfaces() []*ConnectionStatus {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TunnelName < out[j].TunnelName })
 	return out
+}
+
+// ResolvedEndpointsFor returns the committed endpoint ip:port pairs of one
+// connected tunnel. Permitting the union on every interface would keep old
+// DDNS addresses open after an update or disconnect.
+func (m *Manager) ResolvedEndpointsFor(name string) []string {
+	m.mu.Lock()
+	entry := m.tunnels[name]
+	if entry == nil || entry.state != domain.StateConnected || entry.engine == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	engine := entry.engine
+	m.mu.Unlock()
+	return engine.ResolvedEndpoints()
+}
+
+// sessionStatus adds the time of the last DDNS endpoint change. Only the
+// health checks use it, and IPC never carries it.
+func (e *Engine) sessionStatus(name string, connectedAt time.Time) (*ConnectionStatus, error) {
+	status, err := getStatusForEngine(e, name, connectedAt)
+	if status != nil {
+		e.endpointsMu.RLock()
+		status.EndpointChangedAt = e.endpointChangedAt
+		e.endpointsMu.RUnlock()
+	}
+	return status, err
 }

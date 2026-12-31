@@ -3,6 +3,8 @@
 package reconnect
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -39,5 +41,31 @@ wlan0 00000000 0101A8C0 0003 0 0 600 00000000 0 0 0
 	}
 	if a == c {
 		t.Fatalf("gateway change did not change snapshot: %q", a)
+	}
+}
+
+func TestTunnelLinkTypes(t *testing.T) {
+	sys := t.TempDir()
+	for _, link := range []struct {
+		iface, file, content string
+		tunnel               bool
+	}{
+		{"wg-go", "tun_flags", "0x1001\n", true},
+		{"wg-kernel", "uevent", "DEVTYPE=wireguard\nINTERFACE=wg-kernel\nIFINDEX=7\n", true},
+		{"wlan0", "uevent", "DEVTYPE=wlan\nINTERFACE=wlan0\nIFINDEX=2\n", false},
+		{"eth0", "uevent", "INTERFACE=eth0\nIFINDEX=3\n", false},
+	} {
+		if err := os.Mkdir(filepath.Join(sys, link.iface), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sys, link.iface, link.file), []byte(link.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := isTunnelLink(sys, link.iface); got != link.tunnel {
+			t.Errorf("isTunnelLink(%s) = %v", link.iface, got)
+		}
+	}
+	if isTunnelLink(sys, "gone") {
+		t.Error("a missing link is not a tunnel")
 	}
 }

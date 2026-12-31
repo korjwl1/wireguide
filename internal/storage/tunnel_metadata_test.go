@@ -2,8 +2,11 @@ package storage
 
 import (
 	"os"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/korjwl1/wireguide/internal/healthcheck"
 )
 
 func TestMetadataUpdateCannotRecreateDeletedTunnel(t *testing.T) {
@@ -64,5 +67,41 @@ func TestIndependentStoresPreserveConcurrentMetadataFields(t *testing.T) {
 	m, err := a.LoadMeta(cfg.Name)
 	if err != nil || len(m.Notes) != 20 || len(m.LatencyProbeTarget) != 20 {
 		t.Fatalf("metadata field updates lost: %+v, %v", m, err)
+	}
+}
+
+func TestHealthCheckMetaRoundTrip(t *testing.T) {
+	s := NewTunnelStore(t.TempDir())
+	cfg := testConfig()
+	if err := s.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Unused: the field must not appear, so existing sidecars stay byte-identical.
+	if err := s.UpdateMeta(cfg.Name, func(m *TunnelMeta) { m.Notes = "n" }); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.metaPath(cfg.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(before), "health_check") {
+		t.Fatalf("unused override serialized: %s", before)
+	}
+	if err := s.UpdateMeta(cfg.Name, func(m *TunnelMeta) { m.HealthCheck = healthcheck.OverrideOn }); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.LoadMeta(cfg.Name)
+	if err != nil || m.HealthCheck != healthcheck.OverrideOn || m.Notes != "n" {
+		t.Fatalf("round trip: %+v %v", m, err)
+	}
+	if err := s.UpdateMeta(cfg.Name, func(m *TunnelMeta) { m.HealthCheck = "" }); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(s.metaPath(cfg.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("sidecar changed after clearing override:\n%s\n%s", before, after)
 	}
 }

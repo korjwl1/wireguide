@@ -147,6 +147,9 @@ func (h *Helper) reconcileFirewallTick(now time.Time) {
 	default:
 	}
 	h.manager.RetryPendingDNSCleanup()
+	if h.fwSuspendDepth == 0 {
+		h.manager.RetryEndpointProtection()
+	}
 	h.retryKillSwitchPermitRemovals(now)
 	h.repairFirewallEnforcement(now)
 	if err := h.reconcileKillSwitch(false, now); err != nil {

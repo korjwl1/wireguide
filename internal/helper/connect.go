@@ -153,8 +153,7 @@ func (h *Helper) enableKillSwitchForActiveTunnels() error {
 	if h.ksIfaces == nil {
 		h.ksIfaces = make(map[string]struct{})
 	}
-	// Windows Enable on an already-enabled backend only adds permits. Remove
-	// old interfaces explicitly; the safety net must close stale exceptions.
+	// Remove the permits of interfaces that are gone.
 	for iface := range h.ksIfaces {
 		if live[iface] {
 			continue
@@ -165,14 +164,13 @@ func (h *Helper) enableKillSwitchForActiveTunnels() error {
 		delete(h.ksIfaces, iface)
 		delete(h.permitRemovalRetries, iface)
 	}
-	endpoints := h.manager.ResolvedEndpoints()
 	start := 0
 	if !enabled {
 		if len(active) == 0 {
 			return h.firewall.EnableKillSwitch("", nil, nil)
 		}
 		first := active[0]
-		if err := h.firewall.EnableKillSwitch(first.interfaceName, first.addresses, endpoints); err != nil {
+		if err := h.firewall.EnableKillSwitch(first.interfaceName, first.addresses, h.manager.ResolvedEndpointsFor(first.name)); err != nil {
 			return err
 		}
 		h.ksIfaces[first.interfaceName] = struct{}{}
@@ -181,7 +179,7 @@ func (h *Helper) enableKillSwitchForActiveTunnels() error {
 	// Add is idempotent on every backend. In particular Linux Enable must
 	// not be replayed against an existing table (it would append rules).
 	for _, t := range active[start:] {
-		if err := h.firewall.AddKillSwitchTunnel(t.interfaceName, t.addresses, endpoints); err != nil {
+		if err := h.firewall.AddKillSwitchTunnel(t.interfaceName, t.addresses, h.manager.ResolvedEndpointsFor(t.name)); err != nil {
 			// Keep the base blockade on partial failure; retry the permits.
 			return fmt.Errorf("add tunnel %q to kill switch: %w", t.name, err)
 		}
@@ -201,6 +199,21 @@ func (h *Helper) handleConnect(params json.RawMessage) (interface{}, error) {
 	}
 	if req.Config == nil {
 		return nil, fmt.Errorf("config is required")
+	}
+	// The caller loads a saved file before making the RPC. If an edit
+	// won connectMu in between, never connect the obsolete snapshot.
+	if req.CheckStored {
+		if h.userTunnelStore == nil {
+			return nil, fmt.Errorf("connect: profile store unavailable")
+		}
+		current, err := h.userTunnelStore.Load(req.Config.Name)
+		if err != nil {
+			return nil, err
+		}
+		if config.Serialize(current) != config.Serialize(req.Config) {
+			return nil, fmt.Errorf("profile changed before connect, refresh and try again")
+		}
+		req.Config = current
 	}
 	// Re-validate config server-side (don't trust client).
 	if result := config.Validate(req.Config); !result.IsValid() {

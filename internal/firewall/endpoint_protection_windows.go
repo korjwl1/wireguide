@@ -33,7 +33,7 @@ const endpointProtectionWeight uint8 = 13
 // installed) so reconnects don't accumulate stale filter IDs.
 //
 // `endpoints` items are "ip:port" strings — the same form
-// tunnel.Manager.ResolvedEndpoints returns. Bare "ip" (no port) is
+// tunnel.Engine.ResolvedEndpoints returns. Bare "ip" (no port) is
 // tolerated and produces a port-agnostic filter, but the narrower
 // match with port is strongly preferred.
 //

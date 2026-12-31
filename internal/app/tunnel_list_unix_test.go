@@ -4,8 +4,6 @@ package app
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/korjwl1/wireguide/internal/config"
@@ -14,30 +12,11 @@ import (
 )
 
 func TestListTunnelsMarksEveryActiveTunnel(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "wgl-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	addr := filepath.Join(dir, "s")
-	l, err := ipc.Listen(addr, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := ipc.NewServer(l)
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) {
-		return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil
+	client := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) {
+			return ipc.ActiveTunnelsResponse{Names: []string{"a", "b"}}, nil
+		})
 	})
-	server.Handle(ipc.MethodActiveTunnels, func(json.RawMessage) (interface{}, error) {
-		return ipc.ActiveTunnelsResponse{Names: []string{"a", "b"}}, nil
-	})
-	go server.Serve()
-	defer server.Shutdown()
-	client, err := ipc.NewClient(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
 	store := storage.NewTunnelStore(t.TempDir())
 	for _, name := range []string{"a", "b", "offline"} {
 		cfg := &config.WireGuardConfig{Name: name}

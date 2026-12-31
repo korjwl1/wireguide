@@ -245,6 +245,21 @@ DNS changes, and finally with the captured original DNS snapshot.
 
 The manager lock (`mu`) is held only for state reads/writes, never during the slow phase operations (ifconfig, route, networksetup). This keeps `Status()` / `IsConnected()` / `ActiveTunnel()` non-blocking even while a long `Connect` or `Disconnect` is in flight.
 
+A disconnected tunnel's detail page has a collapsed "What will change when you
+connect" panel. It is informational only and adds no step to connecting.
+An explicit list refresh, including a folder edit, invalidates the selected
+profile even when its name and summary are unchanged. Status ticks do not.
+The expanded panel checks the same AllowedIPs it displays via
+`GetLANOverlaps` and queries `SplitDNSSupported` for split DNS profiles.
+The checks can fail independently. Linux checks for the resolvectl binary
+and still needs a running systemd-resolved service.
+
+The preview distinguishes peer coverage in each address family. With a
+single-family default, Linux and Windows attempt routes for both families,
+while macOS installs the configured default for each family independently.
+A pair of /1 routes covers the corresponding family without enabling the
+platform's /0 handling. Table=off skips both routing and the LAN check.
+
 ### Disconnect
 
 On disconnect, each tunnel cleans up via its own `NetworkManager`. If other tunnels remain active, their DNS union is re-applied. Crash-recovery state is cleared per-tunnel.
@@ -267,6 +282,64 @@ netMgr.AddRoutes(ifaceName, allowedIPs, ...)          // installs 0.0.0.0/1
 
 This is the same approach wg-quick uses (`wg show <iface> endpoints` before `route add`).
 
+### Refreshing peer addresses while connected (#78)
+
+A profile with hostname endpoints can opt in through `dynamic_dns` in its
+local metadata. The helper picks up changes during the existing health
+settings scan. An independent worker checks those names roughly once a
+minute, even when handshake and ping checks are off. It uses the system
+resolver and the current DNS policy. It never changes a DNS record or
+switches to an external resolver. Failed lookups back off up to eight
+minutes.
+
+DNS often runs through the tunnel, so a peer that changes its address takes
+DNS down with it. Only a new connection can resolve the hostname then. The
+helper samples the session before each lookup. The handshake check covers
+the tunnel, even when it is off globally, if all of these hold: the session
+had expired (180 s) when a lookup failed, no lookup has succeeded since, and
+at least three handshake initiations have gone out without an answer. An idle
+tunnel or a DNS outage next to a working tunnel does not meet them. Recovery
+usually takes three to five minutes. A per-tunnel "off" still wins.
+
+A reconnect suspends the kill switch and DNS protection, and repeats that on
+every attempt while the peer is away. The user turned them on for exactly
+this situation, so WireGuide keeps the blockade and does not start this
+reconnect while either is on. Reconnecting is then up to the user. The check
+is repeated right before teardown. Once the old session is gone, the retry
+follows the general [suspension policy](#firewall-suspension-during-reconnect).
+
+A change needs two matching answers at least 15 seconds apart. WireGuide
+keeps the current IP if it appears anywhere in the answers and prefers the
+current address family otherwise. Each platform checks the forwarding path
+before committing. The standard UDP bind in [wireguard-go b3bc704ef0ee](https://github.com/WireGuard/wireguard-go/blob/b3bc704ef0ee21a36298601a9e1e5ff90377ac52/conn/bind_std.go#L366-L375)
+can truncate an IPv6 destination when reusing an IPv4 buffer. On this bind
+(including the Windows fallback), in-place updates stay in the same address
+family. A new connection resolves the hostname again. The kernel backends
+and Windows registered I/O can switch families with a usable route.
+
+After a successful change WireGuide waits four minutes before checking
+that peer again. A burst of changes across peers grants one grace period
+per health check. A successful ping or handshake renews the corresponding
+grace period for the next change. The helper checks the session, opt-in
+and live endpoints again before writing. A reconnect invalidates outstanding
+work.
+
+A peer can also roam: WireGuard follows it to the source address of its last
+authenticated packet. Handshakes prove that address, so DNS replaces it only
+once the peer's own handshake is older than 180 s. If DNS names the address
+the peer moved to, the route and firewall permit follow after the usual two
+answers, without the 180 s wait. A return to the address WireGuide set
+before only writes the device, because that address still owns the route and
+the permit.
+
+For full tunnels, the network manager stages the new endpoint route first.
+The helper updates the affected interface's firewall rules with protection
+active and sends an endpoint-only update for the existing peer. A failed
+write restores the previous permit and retires only newly staged routes.
+After success, shared routes remain until their last user moves. The
+original hostname, port, other peers, interface and transfer counters are
+preserved. Handshake and ping checks give the new address time to respond.
+
 ## Network Management (macOS)
 
 ### DNS
@@ -287,9 +360,13 @@ baseline; failed cleanup keeps its journal for retry.
 
 **Endpoint bypass**: host routes for each peer endpoint via the upstream gateway. This prevents encrypted WG packets from looping through the tunnel.
 
-### Pin Interface (`-ifscope`)
+**Rejected changes (macOS)**: `route(8)` exits 0 even when the kernel refuses a change, so `run` reads the reason from its output (`routeRejection`). Bypass routes treat a refusal as an error. Tunnel routes log it and continue, as wg-quick does, so a route the LAN or another VPN already owns stays in place.
 
-When WiFi and Ethernet are both active, macOS can flap between interfaces for bypass routes. `-ifscope <iface>` pins to a specific physical interface. The upstream interface is cached **before** split routes are installed (afterwards, `route get` would return utun).
+### Pin Interface (`-ifp`)
+
+When WiFi and Ethernet are both active, macOS can flap between interfaces for bypass routes. `-ifp <iface>` keeps an IPv4 bypass route on a specific physical interface. An IPv6 gateway already names its interface (`fe80::1%en0`). The upstream interface is cached **before** split routes are installed (afterwards, `route get` would return utun).
+
+Do not use `-ifscope` here. The kernel skips scoped routes for sockets that are not bound to an interface, and wireguard-go does not bind its socket on macOS. The encrypted packets would follow the `/1` routes back into the tunnel.
 
 Pin interface is a **Manager-level setting** (`SetPinInterface(bool)`). When toggled:
 1. The setting is stored on the `Manager` struct
@@ -316,7 +393,8 @@ restarted a bounded number of times. The reapply path:
 Linux and Windows have no in-place reapply path. Upstream changes there go
 to the reconnect monitor (`internal/reconnect/network_*.go`), which rebuilds
 all tunnels: Linux wakes on RTNETLINK but fires only when the non-tunnel
-default route actually changes; Windows polls the best non-tunnel default
+default route actually changes (tun/tap and kernel WireGuard links count as
+tunnels, whoever owns them); Windows polls the best non-tunnel default
 route LUID at 1 Hz. macOS also feeds the reconnect monitor, by polling the
 SCDynamicStore primary interface once per second. Windows
 `NotifyRouteChange2`/`NotifyIpInterfaceChange` callbacks
@@ -545,7 +623,28 @@ The check is skipped for 90 s after a wake and while the network detector
 reports no primary interface. Age is measured from the later of the last
 handshake and the last wake, so time asleep never counts as a dead peer.
 
+For a connected tunnel with no handshake, the grace period starts when
+the monitor first observes traffic (`TxBytes > 0`) in the current session,
+or at the last wake if later. An idle tunnel gets the full grace period when
+it first sends a packet. Unanswered handshake initiations count as traffic.
+Because each such reconnect "succeeds" without proving the peer is reachable,
+the threshold doubles per attempt from 3 to at most 48 minutes. A completed
+handshake or a disconnect resets it.
+
 Recommended only with `PersistentKeepalive` — without it, idle tunnels exceed the threshold naturally.
+
+Each tunnel can override the global setting: `health_check` in
+`<name>.meta.json` is `on` or `off`, and absent means follow the setting. The
+helper reads the override only for stale candidates and rechecks it before
+teardown. A change applies without reconnecting and needs no IPC. Because an override can turn the
+check on for one tunnel, the pass also runs while the global setting is off.
+The wake and offline pauses apply to overridden tunnels too.
+
+Before disconnecting, the monitor confirms that the same session is still
+stale, online, and eligible, including after waiting for firewall suspension.
+The manager checks the session epoch while claiming the disconnect. Once
+that teardown succeeds the retry finishes recovery even if the user turns
+off future health checks. An explicit disconnect still cancels recovery.
 
 ### Ping Health (per tunnel, optional)
 
@@ -716,6 +815,17 @@ pipe ACL and, for mid-session recovery, `--restore-desired`. Neither
 platform has a socket-activated service: the GUI starts the helper, which
 exits after its idle grace period.
 
+On Windows the helper reads the user's profiles and settings from
+`%APPDATA%\wireguide`. When the user approves the UAC prompt as themselves,
+the helper runs under the same account and uses its own `APPDATA`. A standard
+user enters another account's administrator password instead; the helper then
+runs as that administrator, so it takes the folder from the profile Windows
+recorded for the owner SID (`ProfileList` in `HKLM`). Every folder and file
+it reads must be owned by the owner SID. The Administrators group is accepted
+as owner only when the helper runs as the owner itself, because Windows gives
+that group the files an elevated process creates (UAC off, or "Run as
+administrator").
+
 ### GUI Helper Health Monitor
 
 `startHelperHealthMonitor` runs every 5 s:
@@ -736,17 +846,52 @@ exits after its idle grace period.
 5. After 10 s of continuous outage it emits one `critical_error` asking the
    user to reopen WireGuide.
 
+### Watch folder and saved profile edits
+
+The GUI reads a selected folder after a quiet period. Only the current timer
+for each name can apply a file. Initial scans and live events select the first
+256 regular configuration files in sorted order. Each scan or burst of
+events shares one index of managed profiles. The sidecar records the applied
+file hash. The `watch_folder.json` file remembers the last valid version seen,
+including a deferred edit. A missing owner with the same observed version means the
+user deleted the tunnel. A later content change can import it again.
+
+FSEvents flags both ends of a rename as "renamed", so an unknown name is
+looked up on disk before it counts as removed. It also reports paths in the
+form stored on disk; the watcher compares the folder part in NFC because the
+folder chooser returns NFD. On Windows, files of a sync client (OneDrive,
+iCloud, Dropbox) are reparse points that Go reports as irregular. They are
+accepted by their cloud tag, and reading one downloads it first.
+
+The GUI stages private files in the profile directory as the user. The
+helper checks active and wanted tunnels under `connectMu`, validates the
+original profile and sidecar under the cross-process store lock and promotes
+the staged files by rename. The helper never opens the external watch path.
+When a watched update has to wait, the helper sends the next status sample
+even if unchanged. This covers a connection that starts and ends between two
+broadcasts. An ordinary list request does not trigger a repeat. The GUI
+retries only the profiles reported idle.
+
+A concurrent notes edit causes a fresh sidecar to be prepared. An older
+helper cannot commit a guarded edit, so the GUI keeps the original and asks
+for a restart. A connect from the GUI or CLI checks the saved config again
+under the same lock. The automation path also loads it there.
+
 ## IPC Protocol
 
 JSON-RPC 2.0 over a Unix domain socket (macOS/Linux; permissions `0600`, peer UID verified via `SO_PEERCRED`/`LOCAL_PEERCRED`) or a named pipe (Windows; the pipe's ACL is scoped to the launching user's SID and each connection's peer SID is verified — issue #20).
 
 **Versioning** (`internal/ipc/protocol.go`): `PingResponse.Version` is
-`"major.minor"`, currently `1.8`. A different major aborts the handshake;
+`"major.minor"`, currently `1.10`. A different major aborts the handshake;
 minors are additive. Minor history: 1 `Request.Transient`, RequestQuit/quit;
 2 `GUIAttached`; 3 `WantedTunnels`; 4 `Tunnel.Delete`; 5 tunnel backend
 selection; 6 `AutomationTunnelDecision.Blocked`; 7
 `ConnectionStatus.CounterEpoch`; 8 `ErrCodeNotConnected` (-32001) for
-disconnecting a tunnel that is not connected.
+disconnecting a tunnel that is not connected; 9 `event.network_changed`.
+Minor 10 adds `Tunnel.CommitEdit`, `ConnectRequest.CheckStored` and
+`wanted_tunnels` in status and active tunnel responses. An active tunnel
+query can optionally pass `await_idle` to request the next status sample
+when that profile is still in use.
 
 `PingResponse` carries `version`, `app_version`, `pid`, `gui_attached` and
 `wanted_tunnels` (pending restore/backoff, visible to the CLI even with no
@@ -769,6 +914,7 @@ of such a connection at Debug.
 | `Helper.RequestQuit` | CLI->Helper | Ask the helper to shut the app down (`wireguide ctl stop`) |
 | `Tunnel.Connect` | GUI->Helper | Start VPN tunnel (`ConnectRequest`) |
 | `Tunnel.Disconnect` | GUI->Helper | Stop tunnel (`DisconnectRequest`, optional `TunnelName`) |
+| `Tunnel.CommitEdit` | GUI->Helper | Publish a staged profile edit under `connectMu` when no transport or recovery intent owns it |
 | `Tunnel.Rename` | GUI->Helper | Rename tunnel (`RenameRequest`) — atomic update under `connectMu` |
 | `Tunnel.Delete` | GUI/CLI->Helper | Delete a saved tunnel under `connectMu` (`DeleteRequest`); see [profile and event ownership](#review-follow-up-profile-and-event-ownership-2026-10-15) |
 | `Tunnel.Status` | GUI->Helper | Connection state + stats |
@@ -777,8 +923,8 @@ of such a connection at Debug.
 | `Tunnel.ActiveTunnels` | GUI->Helper | List all active tunnel names (`ActiveTunnelsResponse`) |
 | `Firewall.SetKillSwitch` | GUI->Helper | Enable/disable the kill switch (pf/nftables/WFP) |
 | `Firewall.SetDNSProtection` | GUI->Helper | Enable/disable DNS-only firewall rules |
-| `Monitor.SetHealthCheck` | GUI->Helper | Toggle per-tunnel health check |
-| `Network.SetPinInterface` | GUI->Helper | Toggle `-ifscope` route pinning |
+| `Monitor.SetHealthCheck` | GUI->Helper | Toggle the global handshake health check |
+| `Network.SetPinInterface` | GUI->Helper | Toggle bypass route pinning (macOS) |
 | `Network.SetTunnelBackend` | GUI->Helper | Select `userspace`/`kernel` for later connects (`SetTunnelBackendRequest`) |
 | `Wifi.ReportSSID` | GUI->Helper | Forward current SSID from GUI (macOS 14+ Location Services workaround) |
 | `Automation.Preview` | CLI->Helper | Read-only dump of the current network context + per-tunnel rule decision (`wireguide ctl automation`) |
@@ -793,19 +939,21 @@ of such a connection at Debug.
 | `event.recovery_warning` | Helper->GUI | OS cleanup was retained for retry; new connections stay allowed (`RecoveryWarningPayload{TunnelName, Detail}`) |
 | `event.critical_error` | Helper->GUI | A background goroutine exceeded the `goSafe` restart budget; tunnel state may not match reality. The GUI surfaces this via a banner/toast. |
 | `event.settings_changed` | Helper->GUI | Broadcast whenever a setting changes over IPC (`SettingsChangedPayload`), keeping other clients — e.g. the GUI after a `wireguide ctl set` — in sync |
+| `event.network_changed` | Helper->GUI | The primary (non-VPN) interface changed; the GUI rescans the watch folder (empty payload). Older helpers never send it |
 | `event.quit` | Helper->GUI | Helper asks the GUI to quit (relays `Helper.RequestQuit` from `wireguide ctl stop`) |
 
 ### Key Request/Response Types
 
 | Type | Used By | Notes |
 |------|---------|-------|
-| `ConnectRequest` | `Tunnel.Connect` | Contains `*WireGuardConfig` |
+| `ConnectRequest` | `Tunnel.Connect` | `Config`, `CheckStored` (reject a config that no longer matches the saved profile) |
 | `DisconnectRequest` | `Tunnel.Disconnect` | Optional `TunnelName`; empty = disconnect every active and cached tunnel and withdraw pending restores (all are latched as manual Off) |
 | `RenameRequest` | `Tunnel.Rename` | `OldName`, `NewName` |
 | `DeleteRequest` | `Tunnel.Delete` | `TunnelName`, `Disconnect` (CLI: tear down first instead of rejecting an active tunnel) |
 | `PingResponse` | `Helper.Ping` | `Version`, `AppVersion`, `PID`, `GUIAttached`, `WantedTunnels` |
 | `SetTunnelBackendRequest` | `Network.SetTunnelBackend` | `Backend string` |
-| `ActiveTunnelsResponse` | `Tunnel.ActiveTunnels` | `Names []string` |
+| `ActiveTunnelsRequest` | `Tunnel.ActiveTunnels` | Optional `AwaitIdle string` for a watched edit |
+| `ActiveTunnelsResponse` | `Tunnel.ActiveTunnels` | `Names []string`, `WantedTunnels []string` |
 | `SetPinInterfaceRequest` | `Network.SetPinInterface` | `Enabled bool` |
 | `SetHealthCheckRequest` | `Monitor.SetHealthCheck` | `Enabled bool` |
 | `SetLogLevelRequest` | `Helper.SetLogLevel` | `Level string` |
@@ -946,8 +1094,9 @@ Helper log files (`internal/logrotate`):
 
 - **Conflicts** — `CheckConflicts` scans existing WireGuard-like interfaces
   (WireGuide, Tailscale, WireGuard, unknown) for overlapping AllowedIPs and
-  merges IPv4/IPv6 duplicates. `AddressConflicts` and `ActiveAddresses`
-  report active WireGuide tunnels sharing an interface Address
+  merges IPv4/IPv6 duplicates. macOS and Linux recognise them by name,
+  Windows by adapter type and driver. `AddressConflicts` and
+  `ActiveAddresses` report active WireGuide tunnels sharing an interface Address
   (`Owner: "address"`). `TunnelService.CheckConflicts` combines both; a
   failed scan never blocks a connect.
 - **DNS leak test** — resolves a random `.invalid` name through every

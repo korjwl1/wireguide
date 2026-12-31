@@ -4,8 +4,6 @@ package app
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -23,31 +21,14 @@ func (f *fakeHelper) get() ConnectionStatus   { f.mu.Lock(); defer f.mu.Unlock()
 
 func fakeHelperService(t *testing.T, initial ConnectionStatus) (*TunnelService, *fakeHelper) {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "wgcd-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	address := filepath.Join(dir, "s")
-	listener, err := ipc.Listen(address, -1, "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	f := &fakeHelper{status: initial}
-	server := ipc.NewServer(listener)
-	server.Handle(ipc.MethodPing, func(json.RawMessage) (interface{}, error) { return ipc.PingResponse{Version: ipc.ProtocolVersion}, nil })
-	server.Handle(ipc.MethodStatus, func(json.RawMessage) (interface{}, error) { return f.get(), nil })
-	server.Handle(ipc.MethodDisconnect, func(json.RawMessage) (interface{}, error) {
-		f.set(ConnectionStatus{State: "disconnected"})
-		return ipc.Empty{}, nil
+	client := testHelperClient(t, func(server *ipc.Server) {
+		server.Handle(ipc.MethodStatus, func(json.RawMessage) (interface{}, error) { return f.get(), nil })
+		server.Handle(ipc.MethodDisconnect, func(json.RawMessage) (interface{}, error) {
+			f.set(ConnectionStatus{State: "disconnected"})
+			return ipc.Empty{}, nil
+		})
 	})
-	go server.Serve()
-	t.Cleanup(func() { server.Shutdown() })
-	client, err := ipc.NewClient(address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close() })
 	return NewTunnelService(nil, storage.NewSettingsStore(t.TempDir()), newTestHistoryStore(t), ipc.NewClientHolder(client)), f
 }
 

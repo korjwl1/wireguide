@@ -198,3 +198,20 @@ func TestDecodeAllowedIPRejectsInvalidCIDR(t *testing.T) {
 		t.Fatal("accepted IPv4 CIDR larger than 32")
 	}
 }
+
+func TestEndpointOnlyConfiguration(t *testing.T) {
+	key := [32]byte{1, 2, 3}
+	for _, s := range []string{"192.0.2.1:51820", "[2001:db8::42]:51820"} {
+		ap := netip.MustParseAddrPort(s)
+		raw, backing, err := encodePeerEndpoint(key, ap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		iface := (*wireguardInterface)(unsafe.Pointer(&raw[0]))
+		p := (*wireguardPeer)(unsafe.Pointer(&raw[unsafe.Sizeof(*iface)]))
+		if iface.Flags != 0 || iface.PeersCount != 1 || p.Flags != 0x89 || p.AllowedIPsCount != 0 || p.PublicKey != key || decodeSockaddr(p.Endpoint) != ap {
+			t.Fatalf("unexpected partial update for %s", ap)
+		}
+		runtime.KeepAlive(backing)
+	}
+}

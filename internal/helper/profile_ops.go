@@ -2,8 +2,10 @@ package helper
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
+	"github.com/korjwl1/wireguide/internal/domain"
 	"github.com/korjwl1/wireguide/internal/ipc"
 	"github.com/korjwl1/wireguide/internal/storage"
 )
@@ -139,4 +141,36 @@ func (h *Helper) handleDelete(params json.RawMessage) (interface{}, error) {
 	delete(h.latencyByTunnel, req.TunnelName)
 	h.latencyMu.Unlock()
 	return ipc.Empty{}, nil
+}
+
+// handleCommitEdit publishes an edit the GUI has already staged as the owning
+// user, so connectMu is never held while the watch folder is read.
+func (h *Helper) handleCommitEdit(params json.RawMessage) (interface{}, error) {
+	var edit domain.ProfileEdit
+	if err := json.Unmarshal(params, &edit); err != nil {
+		return nil, err
+	}
+	if err := storage.ValidateTunnelName(edit.Name); err != nil {
+		return nil, err
+	}
+	h.connectMu.Lock()
+	defer h.connectMu.Unlock()
+	if h.userTunnelStore == nil {
+		return nil, fmt.Errorf("update: helper has no user tunnel store")
+	}
+	h.registerPendingRestore()
+	if h.activeProfiles().InUse(edit.Name) {
+		if edit.WatchFile != "" {
+			h.repeatStatus.Store(true)
+		}
+		return ipc.CommitEditResponse{Busy: true}, nil
+	}
+	err := h.userTunnelStore.CommitEdit(edit)
+	if errors.Is(err, storage.ErrEditChanged) || errors.Is(err, storage.ErrNotWatched) {
+		return ipc.CommitEditResponse{Changed: true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ipc.CommitEditResponse{Applied: true}, nil
 }

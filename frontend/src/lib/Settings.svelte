@@ -156,7 +156,11 @@
     auto_update_check: true,
     notify_auto_changes: false,
     compact_list: false,
+    watch_folder: '',
   };
+  // Last scan of the watch folder (WatchFolderStatus), pushed by the
+  // watch_folder_status event; null until the first answer.
+  let watchStatus = null;
   let loaded = false;
   let loadError = "";
   let pendingPatch = {};
@@ -195,6 +199,7 @@
         // Settings.AutoUpdateCheckEnabled() semantics.
         settings.auto_update_check = (s.auto_update_check === false) ? false : true;
         settings.notify_auto_changes = s.notify_auto_changes === true;
+        settings.watch_folder = s.watch_folder || '';
       }
       loaded = true;
       loadError = '';
@@ -270,6 +275,20 @@
     queuePatch({ notify_auto_changes: settings.notify_auto_changes });
   }
 
+  async function refreshWatchStatus() {
+    try { watchStatus = await TunnelService.GetWatchFolderStatus(); } catch (_) {}
+  }
+
+  async function chooseWatchFolder() {
+    if (!loaded || busyFields.watch_folder) return;
+    let folder = '';
+    try { folder = await TunnelService.ChooseWatchFolder(); }
+    catch (e) { console.error('choose watch folder:', e); return; }
+    if (folder) await applyField('watch_folder', folder);
+  }
+
+  function stopWatchFolder() { applyField('watch_folder', ''); }
+
   function onAutoStartChange(e) {
     settings.auto_start = e.target.checked;
     queuePatch({ auto_start: settings.auto_start });
@@ -304,6 +323,7 @@
   // Reflect settings applied by another client (the CLI) live, so the
   // toggle doesn't sit stale while the helper actually changed state.
   let settingsChangedUnsub = null;
+  let watchStatusUnsub = null;
   function onSettingsChanged(event) {
     const p = event?.data || {};
     if (p.kill_switch != null) settings.kill_switch = p.kill_switch;
@@ -321,6 +341,7 @@
   onDestroy(() => {
     window.removeEventListener('keydown', onKeyDown);
     if (settingsChangedUnsub) settingsChangedUnsub();
+    if (watchStatusUnsub) watchStatusUnsub();
     if (saveTimer) {
       clearTimeout(saveTimer);
       save();
@@ -361,6 +382,8 @@
   onMount(() => {
     window.addEventListener('keydown', onKeyDown);
     settingsChangedUnsub = Events.On('settings_changed', onSettingsChanged);
+    watchStatusUnsub = Events.On('watch_folder_status', (event) => { if (event?.data) watchStatus = event.data; });
+    refreshWatchStatus();
     // 60 s tick so the "Last checked Nm ago" line keeps current while
     // the Settings modal is open. Cleanup is in onDestroy above.
     nowTimer = setInterval(() => { nowTick = Date.now(); }, 60000);
@@ -471,6 +494,36 @@
             </div>
           </div>
           {/if}
+
+          <div class="settings-section">
+            <h4 class="section-title">{$t('settings.section_watch_folder')}</h4>
+            <div class="settings-card">
+              <div class="setting-row setting-row--toggle">
+                <div class="setting-info">
+                  <span class="setting-label setting-label--static">{$t('settings.watch_folder')}</span>
+                  <p class="setting-desc">{$t('settings.watch_folder_hint')}</p>
+                  <p class="setting-desc">{$t('settings.watch_folder_network_note')}</p>
+                  <p class="setting-desc watch-path" title={settings.watch_folder}>{settings.watch_folder || $t('settings.watch_folder_none')}</p>
+                </div>
+                <div class="watch-actions">
+                  <button type="button" class="check-btn" disabled={busyFields.watch_folder} on:click={chooseWatchFolder}>{$t('settings.watch_folder_choose')}</button>
+                  {#if settings.watch_folder}
+                    <button type="button" class="check-btn" disabled={busyFields.watch_folder} on:click={stopWatchFolder}>{$t('settings.watch_folder_stop')}</button>
+                  {/if}
+                </div>
+              </div>
+              {#if settings.watch_folder && watchStatus?.folder === settings.watch_folder && (watchStatus.error || watchStatus.files?.length)}
+                <div class="watch-status" role="status">
+                  {#if watchStatus.error}
+                    <p class="setting-desc">{$t('settings.watch_folder_error', { error: watchStatus.error })}</p>
+                  {/if}
+                  {#each watchStatus.files || [] as file (file.file)}
+                    <p class="setting-desc">{$t('settings.watch_file_' + file.state, { file: file.file, tunnel: file.tunnel || '', error: file.error || '' })}</p>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </div>
 
           <div class="settings-section">
             <h4 class="section-title">{$t('settings.section_updates')}</h4>
@@ -1026,6 +1079,27 @@
   }
   .pill-update:disabled { opacity: 0.65; cursor: wait; }
 
+  .setting-label--static { cursor: default; }
+  .watch-path {
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .watch-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .watch-status {
+    padding: 0 14px 12px;
+  }
+  .watch-status .setting-desc {
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
   .about-check-row {
     display: flex;
     align-items: center;
