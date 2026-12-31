@@ -84,12 +84,29 @@ OutFile "..\..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the i
 InstallDir "$PROGRAMFILES64\${INFO_PRODUCTNAME}"
 ShowInstDetails show # This will always show the installation details.
 
+# Asks a running WireGuide to quit, so that it takes its tunnels down the
+# normal way. A helper that is killed leaves the route to the VPN server
+# behind. `ctl stop` exists since 0.5.0; an older exe would open its window
+# instead, so the command runs only while the app is running, and it is ended
+# after 45 seconds. The taskkill that follows ends whatever is left.
+!macro wireguide.quitRunningApp
+    nsExec::Exec `cmd /c tasklist /NH /FI "IMAGENAME eq ${PRODUCT_EXECUTABLE}" | findstr /I /C:"${PRODUCT_EXECUTABLE}"`
+    Pop $0
+    ${If} $0 == 0
+    ${AndIf} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        nsExec::ExecToLog /TIMEOUT=45000 `"$INSTDIR\${PRODUCT_EXECUTABLE}" ctl stop`
+        Pop $0
+    ${EndIf}
+!macroend
+
 Function .onInit
    !insertmacro wails.checkArchitecture
 FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
+
+    !insertmacro wireguide.quitRunningApp
 
     # The GUI tray app and the elevated helper are the same exe, and Windows
     # locks running images — without this, an in-place upgrade dies with
@@ -149,6 +166,8 @@ SectionEnd
 
 Section "uninstall"
     !insertmacro wails.setShellContext
+
+    !insertmacro wireguide.quitRunningApp
 
     # Same as install: both the tray app and the helper hold the exe image
     # open, so RMDir /r would silently leave wireguide.exe behind.
